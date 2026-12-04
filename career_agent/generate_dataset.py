@@ -28,6 +28,8 @@ TASK_TYPES = (
     "email_triage",
     "selection_celebration",
 )
+MULTILINGUAL_OFFSETS = (0, 11, 22, 33, 44)
+MULTILINGUAL_LANGUAGES = ("Bangla", "Hindi", "Hinglish", "Marathi", "Odia")
 CALENDAR_KEYS = {"title", "start", "end", "location", "reminder_minutes", "url", "notes"}
 TRIAGE_STATUSES = {"Applied", "Shortlisted", "Coding Test", "Interview Scheduled", "Rejected"}
 URL_PATTERN = re.compile(r"https?://[^\s)\]}>\"']+")
@@ -57,6 +59,13 @@ def safe_error(provider: Provider, error: httpx.HTTPStatusError, secrets: list[s
     for secret in secrets:
         body = body.replace(secret, "[REDACTED]")
     return f"{provider.name}: HTTP {error.response.status_code}: {body[:500] or '<empty response>'}"
+
+
+def transport_error(provider: Provider, error: httpx.HTTPError, secrets: list[str]) -> str:
+    detail = str(error).replace("\n", " ")
+    for secret in secrets:
+        detail = detail.replace(secret, "[REDACTED]")
+    return f"{provider.name}: {type(error).__name__}: {detail or '<no detail>'}"
 
 
 def model_ids(payload: object) -> list[str]:
@@ -92,6 +101,8 @@ async def resolve_provider_models(
             resolved.append(ProviderModel(provider, await discover_model(client, provider)))
         except httpx.HTTPStatusError as error:
             print(safe_error(provider, error, secrets))
+        except httpx.HTTPError as error:
+            print(transport_error(provider, error, secrets))
         except (ValueError, json.JSONDecodeError) as error:
             print(str(error))
     if not resolved:
@@ -149,7 +160,24 @@ def task_instructions(task_type: str) -> str:
     return """Create exactly two messages, user then assistant. The user pastes a realistic synthetic Selected, Offer, or Hackathon Winner email tied by name to the supplied job or event. The assistant congratulates them, then writes two clearly distinct ready-to-post drafts: a professional LinkedIn post and a punchy X (Twitter) post. Do not invent company, event, prize, role, or URL details."""
 
 
-def generation_prompt(task_type: str, bundle: dict[str, list[dict]]) -> str:
+def query_language(index: int) -> str | None:
+    """Return the language for a deterministic 10% multilingual query mix."""
+    try:
+        language_offset = MULTILINGUAL_OFFSETS.index(index % 50)
+    except ValueError:
+        return None
+    return MULTILINGUAL_LANGUAGES[(index // 50 + language_offset) % len(MULTILINGUAL_LANGUAGES)]
+
+
+def language_instruction(language: str | None) -> str:
+    if language is None:
+        return "Write the user query and assistant response naturally in English."
+    return f"""Write the user query naturally in {language}, and answer naturally in the user's language.
+Keep URLs and source course or video titles verbatim, even when surrounding text is translated.
+For calendar_event and email_triage, preserve the required JSON-only response and exact schema; localize only natural-language string values. Keep email_triage status as its required English enum value."""
+
+
+def generation_prompt(task_type: str, bundle: dict[str, list[dict]], language: str | None) -> str:
     return f"""You create high-quality grounded SFT data for a Goal-First Career & Opportunity Agent.
 Return one JSON object only, with one key named \"messages\". Its value is a list of objects containing exactly \"role\" and \"content\" string fields. Do not use Markdown fences around the outer JSON.
 
@@ -162,6 +190,7 @@ Grounding rules:
 - URLs must be copied verbatim. Do not create or alter a URL.
 - Candidate resume details and example email wording may be synthetic, but must not contradict the sources.
 - Make the conversation realistic and action-oriented, not webpage reading comprehension.
+- {language_instruction(language)}
 
 SOURCE CONTEXT:
 {source_context(bundle)}"""
@@ -235,6 +264,7 @@ async def request_row(
     provider_model: ProviderModel,
     task_type: str,
     bundle: dict[str, list[dict]],
+    language: str | None,
 ) -> dict:
     response = await client.post(
         provider_model.provider.base_url + "/chat/completions",
@@ -242,7 +272,7 @@ async def request_row(
         json={
             "model": provider_model.model,
             "temperature": 0.35,
-            "messages": [{"role": "user", "content": generation_prompt(task_type, bundle)}],
+            "messages": [{"role": "user", "content": generation_prompt(task_type, bundle, language)}],
         },
     )
     response.raise_for_status()
@@ -258,18 +288,25 @@ async def generate_with_fallback(
     provider_models: list[ProviderModel],
     task_type: str,
     bundle: dict[str, list[dict]],
+    language: str | None,
 ) -> dict:
     failures = []
     secrets = [item.provider.key for item in provider_models]
     for provider_model in provider_models:
         for attempt in range(3):
             try:
-                return await request_row(client, provider_model, task_type, bundle)
+                return await request_row(client, provider_model, task_type, bundle, language)
             except httpx.HTTPStatusError as error:
                 detail = safe_error(provider_model.provider, error, secrets)
                 print(detail)
                 failures.append(detail)
                 break
+            except httpx.HTTPError as error:
+                detail = transport_error(provider_model.provider, error, secrets)
+                print(detail)
+                failures.append(detail)
+                if attempt == 2:
+                    break
             except (ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
                 failures.append(f"{provider_model.provider.name} invalid response: {error}")
                 if attempt == 2:
@@ -301,7 +338,7 @@ async def build(source: Path, target: Path, limit: int, workers: int, model: str
         example_id = f"{split_name}-{index:06d}"
         if example_id not in completed:
             task_type = TASK_TYPES[index % len(TASK_TYPES)]
-            pending.append((example_id, task_type, task_bundle(grouped, task_type, index)))
+            pending.append((example_id, task_type, task_bundle(grouped, task_type, index), query_language(index)))
     if not pending:
         return len(existing)
     available = providers()
@@ -312,9 +349,9 @@ async def build(source: Path, target: Path, limit: int, workers: int, model: str
     async with httpx.AsyncClient(timeout=90) as client:
         provider_models = await resolve_provider_models(client, available, model)
 
-        async def one(example_id: str, task_type: str, bundle: dict[str, list[dict]]) -> dict:
+        async def one(example_id: str, task_type: str, bundle: dict[str, list[dict]], language: str | None) -> dict:
             async with semaphore:
-                row = await generate_with_fallback(client, provider_models, task_type, bundle)
+                row = await generate_with_fallback(client, provider_models, task_type, bundle, language)
                 return {"example_id": example_id, "task_type": task_type, **row}
 
         tasks = [asyncio.create_task(one(*entry)) for entry in pending]
@@ -329,11 +366,14 @@ async def build(source: Path, target: Path, limit: int, workers: int, model: str
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--train-limit", type=int, default=None)
+    parser.add_argument("--eval-limit", type=int, default=None)
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--model", help="Explicit provider model ID; omit to discover one from /models.")
     args = parser.parse_args()
     load_dotenv(ROOT.parent / ".env")
-    train_count, eval_count = (args.limit, args.limit) if args.limit else (5000, 300)
+    train_count = args.train_limit if args.train_limit is not None else args.limit if args.limit is not None else 5000
+    eval_count = args.eval_limit if args.eval_limit is not None else args.limit if args.limit is not None else 300
     train = asyncio.run(build(RAW / "train_corpus.json", PROCESSED / "train.jsonl", train_count, args.concurrency, args.model))
     evaluation = asyncio.run(build(RAW / "eval_corpus.json", PROCESSED / "eval.jsonl", eval_count, args.concurrency, args.model))
     print(f"wrote {train} train and {evaluation} eval conversations")

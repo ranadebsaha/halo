@@ -46,6 +46,14 @@ PLAYLIST_SEEDS = (
     "https://www.youtube.com/playlist?list=PLA89DCFA6ADACE599",
     "https://www.youtube.com/playlist?list=PL5-da3qGB5ID7YYAqireYEew2mWVvgmj6",
 )
+NPTEL_SEEDS = (
+    "https://onlinecourses.nptel.ac.in/noc21_cs21/preview",
+    "https://onlinecourses.nptel.ac.in/noc22_cs29/preview",
+    "https://onlinecourses.nptel.ac.in/noc23_cs18/preview",
+    "https://onlinecourses.nptel.ac.in/noc24_cs54/preview",
+    "https://onlinecourses.nptel.ac.in/noc24_cs60/preview",
+    "https://onlinecourses.nptel.ac.in/noc26_cs01/preview",
+)
 PLAYLIST_SEARCHES = (
     "computer science full course playlist",
     "data structures algorithms course playlist",
@@ -126,7 +134,10 @@ def is_allowed_url(category: str, url: str) -> bool:
             or ("eventbrite." in host and "/e/" in path)
         )
     if category == "nptel":
-        return host in {"onlinecourses.nptel.ac.in", "nptel.ac.in"}
+        return (
+            host in {"onlinecourses.nptel.ac.in", "archive.nptel.ac.in", "onlinecourses.swayam2.ac.in"}
+            or (host == "nptel.ac.in" and path.startswith("/courses/"))
+        )
     return True
 
 
@@ -141,7 +152,13 @@ def looks_english(text: str, metadata: dict) -> bool:
 def tavily_search(client: httpx.Client, key: str, category: str, query: str, limit: int) -> list[dict]:
     response = client.post(
         "https://api.tavily.com/search",
-        json={"api_key": key, "query": query, "max_results": limit, "search_depth": "advanced", "include_raw_content": True},
+        json={
+            "api_key": key,
+            "query": query,
+            "max_results": limit,
+            "search_depth": "advanced",
+            "include_raw_content": category == "nptel",
+        },
     )
     response.raise_for_status()
     return [
@@ -157,6 +174,42 @@ def tavily_search(client: httpx.Client, key: str, category: str, query: str, lim
     ]
 
 
+def nptel_seed_candidates() -> list[dict]:
+    return [
+        {
+            "category": "nptel",
+            "title": f"NPTEL course {url.rsplit('/', 2)[-2]}",
+            "url": url,
+            "description": "",
+            "raw_content": "",
+        }
+        for url in NPTEL_SEEDS
+    ]
+
+
+def nptel_tavily_content(item: dict) -> str:
+    content = clean_markdown(
+        "\n".join(part for part in (item["title"], item.get("description", ""), item.get("raw_content", "")) if part)
+    )
+    return content if len(content) >= 80 else ""
+
+
+def nptel_tavily_record(item: dict) -> dict | None:
+    """Build a course record from Tavily when a dynamic course page cannot be scraped."""
+    content = nptel_tavily_content(item)
+    if not content or not looks_english(content, {}):
+        return None
+    if not any(word in content.casefold() for word in ("course", "syllabus", "week", "module", "lecture")):
+        return None
+    return {
+        "category": "nptel",
+        "title": item["title"],
+        "url": item["url"],
+        "description": content[:600],
+        "content": content,
+    }
+
+
 def firecrawl_extract(client: httpx.Client, key: str, item: dict) -> dict | None:
     response = client.post(
         "https://api.firecrawl.dev/v1/scrape",
@@ -167,9 +220,12 @@ def firecrawl_extract(client: httpx.Client, key: str, item: dict) -> dict | None
     data = response.json().get("data", {})
     metadata = data.get("metadata", {}) or {}
     markdown = data.get("markdown", "")
-    if item["category"] == "nptel" and clean_markdown(markdown).casefold() in {"", "loading", "loading..."}:
-        markdown = item.get("raw_content") or item.get("description", "")
-    content = clean_markdown(markdown, item.get("description", ""))
+    if item["category"] == "nptel":
+        content = clean_markdown("\n".join(part for part in (markdown, nptel_tavily_content(item)) if part))
+        if len(content) < 80:
+            content = nptel_tavily_content(item)
+    else:
+        content = clean_markdown(markdown, item.get("description", ""))
     if not content or not looks_english(content, metadata):
         return None
     if item["category"] == "job" and not any(word in content.casefold() for word in ("responsibil", "requirement", "qualification", "experience", "skills")):
@@ -182,7 +238,7 @@ def firecrawl_extract(client: httpx.Client, key: str, item: dict) -> dict | None
         "category": item["category"],
         "title": metadata.get("title") or item["title"],
         "url": item["url"],
-        "description": clean_markdown(item.get("description", ""))[:600],
+        "description": (nptel_tavily_content(item) if item["category"] == "nptel" else clean_markdown(item.get("description", "")))[:600],
         "content": content,
         **({"has_schedule": True} if item["category"] == "event" else {}),
     }
@@ -302,14 +358,15 @@ def main() -> None:
     items = []
     with httpx.Client(timeout=45) as client:
         for category, queries in SEARCHES.items():
-            candidates = unique(
-                [item for query in queries for item in tavily_search(client, tavily_key, category, query, args.limit)]
-            )
+            searched = [item for query in queries for item in tavily_search(client, tavily_key, category, query, args.limit)]
+            candidates = unique([*nptel_seed_candidates(), *searched] if category == "nptel" else searched)
             for item in candidates:
                 try:
                     extracted = firecrawl_extract(client, firecrawl_key, item)
                 except httpx.HTTPError:
-                    continue
+                    extracted = nptel_tavily_record(item) if category == "nptel" else None
+                if not extracted and category == "nptel":
+                    extracted = nptel_tavily_record(item)
                 if extracted:
                     items.append(extracted)
                 if sum(record["category"] == category for record in items) >= args.limit:
