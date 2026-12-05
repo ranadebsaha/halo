@@ -3,21 +3,26 @@
 # `prompt`; do not point this at the SFT `messages` conversations, which include
 # reference assistant answers and would corrupt the rollout prompt.
 #
-# The trainer and vLLM server require separate GPUs. Start a server for this base
-# model first, then run:
+# The trainer and vLLM server require separate GPUs. Start vLLM on the Google
+# base model at 127.0.0.1:8000; the trainer starts from the private Stage 1
+# adapter below and synchronizes that initialized policy before rollouts.
+# Then run:
 #   WHITECIRCLE_API_KEY=... halo launch grpo/online career_agent/configs/grpo_gemma4.yaml -n 1
 
 # --- Model ---
-model_name_or_path: google/gemma-4-26B-A4B
+# This PEFT checkpoint records google/gemma-4-26B-A4B as its base model.
+model_name_or_path: ranadebsaha/career-agent-gemma4-lora
+model_revision: checkpoint-72
 attn_implementation: sdpa
 moe_balancing: none
 expert_parallel_size: 1
 
 # --- Reward-ready private dataset ---
-# The private repository must add an RL revision with a `prompt` field containing
-# only context and user turns. `answer` is optional because this run has no
-# accuracy reward; it uses the WhiteCircle environment's policies.
-dataset: ranadebsaha/career-opportunity-agent-data
+# `rl/grpo_train.jsonl` is selected as the one train split. Its prompt field
+# contains only system/user context; it never carries SFT assistant targets.
+# `answer` is optional because this run has no accuracy reward; it uses the
+# WhiteCircle environment's policies.
+dataset: ranadebsaha/career-opportunity-agent-data@rl/grpo_train
 prompt_field: prompt
 test_size: 0.15
 
@@ -69,6 +74,8 @@ lora_target_modules:
 use_vllm: true
 vllm_mode: server
 vllm_server_host: 127.0.0.1
+vllm_server_port: 8000
+vllm_group_port: 51216
 
 # --- Output ---
 output_dir: checkpoints/career-agent-gemma4-grpo-stage2

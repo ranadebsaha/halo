@@ -71,7 +71,8 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 
 - [x] Created `career_agent/configs/grpo_gemma4.yaml` for the WhiteCircle US-region environment `5c5e3dcd-d703-4912-9bc4-aeba45c667c9`. It is intentionally gated on a prompt-only private RL dataset revision and preserves the Stage 1 attention-LoRA shape.
 - [x] Added `generate_dataset.py --export-rl-prompts` to derive local, prompt-only GRPO rows (`example_id`, `task_type`, `prompt`) from SFT JSONL. It retains only system/user context and rejects malformed rows, duplicate IDs, and any attempt to overwrite an existing export.
-- [ ] Export the local prompt-only RL rows, validate the resulting private dataset revision, and upload it to `ranadebsaha/career-opportunity-agent-data` before launching GRPO.
+- [x] Exported and privately uploaded `rl/grpo_train.jsonl`: 450 prompt-only rows under `prompt`, with system/user context only and no SFT assistant targets, to `ranadebsaha/career-opportunity-agent-data`.
+- [x] Wired GRPO readiness to the private Stage 1 LoRA adapter (`ranadebsaha/career-agent-gemma4-lora@checkpoint-72`, whose base is `google/gemma-4-26B-A4B`) and the separate local vLLM rollout server at `127.0.0.1:8000`; the server starts from the base and receives the initialized policy through Halo weight sync.
 - [ ] Run a 15-step credit-burn test, then the full GRPO run.
 - [ ] Apply WhiteCircle-rewarded GRPO after the iterative SFT checkpoint is stable, then run three-seed Base vs. SFT vs. SFT+GRPO evaluation and upload the model privately.
 
@@ -113,9 +114,10 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 - 2026-12-05: Post-SFT three-seed evaluation completed all 210 rows without failures. URL citation grounding improved from 60.00% to 92.31%, URL hallucination fell from 40.00% to 7.69%, URL-grounding row accuracy rose from 92.86% to 94.29%, video-index row accuracy rose from 90.00% to 92.86%, and LinkedIn/X separation rose from 0.00% to 14.29%; resume diagnostics, calendar JSON, and email-triage JSON remain at 0.00% and are the next quality targets.
 - 2026-12-05: Stage 2 uses Halo online GRPO with the WhiteCircle US-region environment. A prompt-only RL split is required before launch: using Stage 1's complete `messages` conversations would include target assistant replies in rollout prompts. Keep the adapter, RL dataset revision, rewards, and all artifacts private until explicit publication authorization.
 - 2026-12-05: `generate_dataset.py` now has a provider-free, local-only `--export-rl-prompts` mode. It converts SFT rows into GRPO rows with a `prompt` conversation made solely of system/user turns, dropping all assistant targets before the private dataset upload.
+- 2026-12-05: The private GRPO dataset is ready at `rl/grpo_train.jsonl` with 450 prompt-only rows. `grpo_gemma4.yaml` selects that Hub split, starts from the private Stage 1 `checkpoint-72` LoRA adapter over the Gemma 4 base, and uses a separately served base model at `127.0.0.1:8000` for rollout weight sync. No SFT assistant response is present in a rollout prompt.
 - Generated datasets remain uncommitted under `career_agent/data/`; credentials stay only in `.env` and are never logged or committed.
 - Intended card-free platforms: WhiteCircle, Google DeepMind Gemma 4, Hugging Face, Baseten, Nebius, OpenRouter, Firecrawl, Tavily, and Lovable. Use Modal or any other provider only when it is available without a card requirement. Final writeup lists only platforms actually used and explains their use.
 
 ## Next Safe Action
 
-Export and validate a private prompt-only RL dataset revision with `generate_dataset.py --export-rl-prompts`, upload it privately, then run the 15-step WhiteCircle GRPO credit-burn test from the Stage 1 adapter on an eligible card-free resource. Keep every checkpoint, dataset, report, model, writeup, and release action private until explicit participant authorization.
+On an eligible card-free resource, start a separate vLLM server for the Gemma 4 base at `127.0.0.1:8000`, then run the 15-step WhiteCircle GRPO credit-burn test from the private Stage 1 adapter. Keep every checkpoint, dataset, report, model, writeup, and release action private until explicit participant authorization.
