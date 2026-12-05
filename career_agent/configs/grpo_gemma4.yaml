@@ -21,11 +21,13 @@ moe_balancing: none
 expert_parallel_size: 1
 
 # --- Reward-ready private dataset ---
-# `rl/grpo_train.jsonl` is selected as the one train split. Its prompt field
-# contains only system/user context; it never carries SFT assistant targets.
+# Hugging Face Jobs mounts the private dataset repository at `/dataset`; this
+# `.jsonl` file loads as one Dataset, then Halo creates the deterministic 15%
+# test split below. Its prompt field contains only system/user context; it
+# never carries SFT assistant targets.
 # `answer` is optional because this run has no accuracy reward; it uses the
 # WhiteCircle environment's policies.
-dataset: ranadebsaha/career-opportunity-agent-data@rl/grpo_train
+dataset: /dataset/rl/grpo_train.jsonl
 prompt_field: prompt
 test_size: 0.15
 
