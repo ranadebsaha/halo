@@ -52,7 +52,7 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 
 ### Phase 2 — Baseline and SFT
 
-- [ ] Create `career_agent/configs/sft_gemma4.yaml` and `career_agent/eval_agent.py`.
+- [x] Created `career_agent/configs/sft_gemma4.yaml` and `career_agent/eval_agent.py` for attention-LoRA Gemma 4 SFT, exact Halo checkpoint resume, local Transformers/PEFT, direct vLLM, or OpenAI-compatible inference, three-seed evaluation, and deterministic grounding/format reports.
 - [ ] Run three-seed baseline evaluation of `google/gemma-4-26B-A4B` on the held-out evaluation set.
 - [ ] Launch initial SFT on the validated 400–500-row batch via `whitehalo==1.3.0`; save and wire the checkpoint into the pipeline/UI early.
 - [ ] Run incremental SFT passes from the latest checkpoint as more validated rows arrive; keep the app and pipeline model IDs aligned with the current private checkpoint.
@@ -88,9 +88,10 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 - 2026-12-05: Adopted phased fine-tuning: begin with a validated 400–500 train / 60–80 evaluation-row batch (450/70 by default), test the initial Gemma checkpoint in the pipeline and UI early, then continue SFT from the latest checkpoint as validated data grows. Run WhiteCircle-rewarded GRPO only after that iterative SFT checkpoint is stable, and update app/pipeline model IDs for each private checkpoint.
 - 2026-12-05: Planned a sustainable cadence of roughly 2–3 weekday hours and 10+ weekend hours. Background generation and training time is reserved for parallel UI/app, email/calendar, evaluation, and configuration work.
 - 2026-12-05: Adopted card-free, credit-aware execution: do not use bank cards, debit cards, or UPI, and skip a provider or execution path that requires a card on file. Use only active card-free credits or platforms; retain retry-safe provider generation and keep development artifacts private until explicit publication authorization.
+- 2026-12-05: Phase 2 now has a Gemma 4 attention-LoRA SFT config aligned with Halo 1.3.0's shipped Gemma/PEFT recipes: SDPA, completion-only `messages` training, rank-32 attention adapters, gradient checkpointing, a 4K sequence budget, private Hub splits, and exact `resume_from_checkpoint` support. The evaluator runs seeds 42/43/44 through local Transformers/PEFT, a direct vLLM model/adapter path, or an OpenAI-compatible endpoint and reports URL/video grounding, resume-diagnostic structure, calendar/email JSON schemas, and LinkedIn/X separation as JSON and Markdown.
 - Generated datasets remain uncommitted under `career_agent/data/`; credentials stay only in `.env` and are never logged or committed.
 - Intended card-free platforms: WhiteCircle, Google DeepMind Gemma 4, Hugging Face, Baseten, Nebius, OpenRouter, Firecrawl, Tavily, and Lovable. Use Modal or any other provider only when it is available without a card requirement. Final writeup lists only platforms actually used and explains their use.
 
 ## Next Safe Action
 
-Dispatch the GitHub Actions dataset pipeline with the approved secrets using an initial `--train-limit 450 --eval-limit 70` batch, then inspect its redacted output. Do not treat partial output as a valid dataset: require a successful contamination check and an initial audit before SFT.
+Finish and audit the initial 450/70 dataset, then run the new evaluator against the untouched base model for seeds 42, 43, and 44 before launching the first LoRA SFT checkpoint. The Phase 2 files are configured but remain unexecuted and must be validated in the Halo image.
