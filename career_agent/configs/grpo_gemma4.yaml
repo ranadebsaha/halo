@@ -13,9 +13,9 @@
 #   WHITECIRCLE_API_KEY=... halo launch grpo/online career_agent/configs/grpo_gemma4.yaml -n 1
 
 # --- Model ---
-# This PEFT checkpoint records google/gemma-4-26B-A4B as its base model.
-model_name_or_path: ranadebsaha/career-agent-gemma4-lora
-model_revision: checkpoint-72
+# Build the policy from the base. `model_revision` is a Hub Git ref, not a
+# repository subdirectory, so `checkpoint-72` must never be placed there.
+model_name_or_path: google/gemma-4-26B-A4B
 attn_implementation: sdpa
 moe_balancing: none
 expert_parallel_size: 1
@@ -63,6 +63,11 @@ gradient_checkpointing_kwargs:
 # --- LoRA ---
 # Before launching, initialize from the private Stage 1 adapter through Halo's
 # supported adapter-resume path with the identical SFT adapter shape below.
+# Stage `ranadebsaha/career-agent-gemma4-lora`'s `checkpoint-72/` directory at
+# this path before Halo starts (for example, with an authenticated `hf download`
+# bootstrap in the private job). Halo restores its PEFT weights from the local
+# checkpoint; it does not load a Hub adapter subfolder through `model_revision`.
+resume_from_checkpoint: /tmp/career-agent-gemma4-lora/checkpoint-72
 use_peft: true
 lora_r: 32
 lora_alpha: 64
