@@ -26,6 +26,9 @@ Private three-seed baseline evaluation is complete; its development metrics are 
 roadmap. They are not final submission results and must not be published or copied here until the manifest is complete
 and the participant explicitly authorizes release.
 
+Private Stage 1 SFT and post-SFT evaluation are also complete. Their adapter, dataset revisions, and development
+metrics remain private and non-final; no public release or final-submission action is authorized.
+
 ## How to reproduce
 
 ```bash

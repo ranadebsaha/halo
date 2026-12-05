@@ -1,0 +1,80 @@
+# Career-agent Stage 2 — online GRPO with WhiteCircle rewards.
+# Launch only after a private RL dataset revision exposes prompt-only rows under
+# `prompt`; do not point this at the SFT `messages` conversations, which include
+# reference assistant answers and would corrupt the rollout prompt.
+#
+# The trainer and vLLM server require separate GPUs. Start a server for this base
+# model first, then run:
+#   WHITECIRCLE_API_KEY=... halo launch grpo/online career_agent/configs/grpo_gemma4.yaml -n 1
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B
+attn_implementation: sdpa
+moe_balancing: none
+expert_parallel_size: 1
+
+# --- Reward-ready private dataset ---
+# The private repository must add an RL revision with a `prompt` field containing
+# only context and user turns. `answer` is optional because this run has no
+# accuracy reward; it uses the WhiteCircle environment's policies.
+dataset: ranadebsaha/career-opportunity-agent-data
+prompt_field: prompt
+test_size: 0.15
+
+# --- WhiteCircle reward ---
+rewards:
+  - source: whitecircle
+    name: career_quality
+    environment_id: 5c5e3dcd-d703-4912-9bc4-aeba45c667c9
+    region: us
+    view: final
+    max_concurrency: 2
+    on_error: invalid
+
+# --- GRPO objective ---
+beta: 0.0
+num_generations: 4
+temperature: 1.0
+loss_type: grpo
+scale_rewards: batch
+drop_degenerate_groups: true
+use_chunked_grpo_logprobs: true
+
+# --- Training ---
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 4
+max_steps: 15
+learning_rate: 1.0e-06
+lr_scheduler_type: constant
+max_prompt_length: 4096
+max_completion_length: 1024
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- LoRA ---
+# Before launching, initialize from the private Stage 1 adapter through Halo's
+# supported adapter-resume path with the identical SFT adapter shape below.
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- vLLM rollout server ---
+use_vllm: true
+vllm_mode: server
+vllm_server_host: 127.0.0.1
+
+# --- Output ---
+output_dir: checkpoints/career-agent-gemma4-grpo-stage2
+save_strategy: steps
+save_steps: 5
+save_total_limit: 3
+logging_steps: 1
+logging_first_step: true
+report_to: none
