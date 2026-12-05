@@ -22,6 +22,10 @@ update this file in the same commit as the manifest, and state no number here th
 <!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
 count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
 
+Private three-seed baseline evaluation is complete; its development metrics are recorded in the private project
+roadmap. They are not final submission results and must not be published or copied here until the manifest is complete
+and the participant explicitly authorizes release.
+
 ## How to reproduce
 
 ```bash

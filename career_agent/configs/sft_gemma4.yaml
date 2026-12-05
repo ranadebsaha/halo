@@ -17,6 +17,18 @@ moe_balancing: none
 dataset: ranadebsaha/career-opportunity-agent-data
 conversation_field: messages
 train_on_completions_only: true
+# The base checkpoint has no bundled template. Keep this project-owned render
+# byte-compatible with the completion-only assistant marker below.
+chat_template: |
+  {{- bos_token -}}
+  {%- for message in messages -%}
+  {%- set role = 'model' if message['role'] == 'assistant' else message['role'] -%}
+  {{- '<|turn>' + role + '\n' + message['content'] + '<turn|>\n' -}}
+  {%- endfor -%}
+  {%- if add_generation_prompt -%}
+  {{- '<|turn>model\n' -}}
+  {%- endif -%}
+force_chat_template: true
 assistant_message_template: "<|turn>model\n"
 
 # --- LoRA ---
