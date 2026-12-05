@@ -22,6 +22,7 @@ import json
 import os
 import re
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -45,6 +46,10 @@ TASK_METRICS = (
 
 class GenerationBackend(Protocol):
     def generate(self, messages: list[dict[str, str]], seed: int, max_new_tokens: int) -> str: ...
+
+    def generate_batch(
+        self, conversations: list[list[dict[str, str]]], seed: int, max_new_tokens: int
+    ) -> list[str]: ...
 
 
 def format_generation_prompt(tokenizer: Any, messages: list[dict[str, str]], model_name: str) -> str:
@@ -91,15 +96,29 @@ class LocalBackend:
         if self.adapter_path:
             peft = importlib.import_module("peft")
             self.model = peft.PeftModel.from_pretrained(self.model, self.adapter_path)
+        self.tokenizer.padding_side = "left"
+        if self.tokenizer.pad_token_id is None:
+            if self.tokenizer.eos_token_id is None:
+                raise ValueError("tokenizer needs a pad_token_id or eos_token_id for batched generation")
+            self.tokenizer.pad_token = self.tokenizer.eos_token
         self.model.eval()
 
     def generate(self, messages: list[dict[str, str]], seed: int, max_new_tokens: int) -> str:
+        return self.generate_batch([messages], seed, max_new_tokens)[0]
+
+    def generate_batch(
+        self, conversations: list[list[dict[str, str]]], seed: int, max_new_tokens: int
+    ) -> list[str]:
         self.torch.manual_seed(seed)
         if self.torch.cuda.is_available():
             self.torch.cuda.manual_seed_all(seed)
-        prompt = format_generation_prompt(self.tokenizer, messages, self.model_name_or_path)
+        prompts = [
+            format_generation_prompt(self.tokenizer, messages, self.model_name_or_path)
+            for messages in conversations
+        ]
         encoded = self.tokenizer(
-            prompt,
+            prompts,
+            padding=True,
             return_tensors="pt",
             return_dict=True,
             truncation=True,
@@ -112,14 +131,13 @@ class LocalBackend:
                 **inputs,
                 max_new_tokens=max_new_tokens,
                 do_sample=False,
-                pad_token_id=(
-                    self.tokenizer.pad_token_id
-                    if self.tokenizer.pad_token_id is not None
-                    else self.tokenizer.eos_token_id
-                ),
+                pad_token_id=self.tokenizer.pad_token_id,
             )
         prompt_length = inputs["input_ids"].shape[1]
-        return self.tokenizer.decode(generated[0, prompt_length:], skip_special_tokens=True).strip()
+        return [
+            self.tokenizer.decode(sequence[prompt_length:], skip_special_tokens=True).strip()
+            for sequence in generated
+        ]
 
 
 @dataclass
@@ -151,6 +169,11 @@ class OpenAIBackend:
         response.raise_for_status()
         return response.json()["choices"][0]["message"]["content"].strip()
 
+    def generate_batch(
+        self, conversations: list[list[dict[str, str]]], seed: int, max_new_tokens: int
+    ) -> list[str]:
+        return [self.generate(messages, seed, max_new_tokens) for messages in conversations]
+
 
 @dataclass
 class VllmBackend:
@@ -181,19 +204,27 @@ class VllmBackend:
             self.lora_request = request_module.LoRARequest("career-agent", 1, self.adapter_path)
 
     def generate(self, messages: list[dict[str, str]], seed: int, max_new_tokens: int) -> str:
-        prompt = format_generation_prompt(self.tokenizer, messages, self.model_name_or_path)
+        return self.generate_batch([messages], seed, max_new_tokens)[0]
+
+    def generate_batch(
+        self, conversations: list[list[dict[str, str]]], seed: int, max_new_tokens: int
+    ) -> list[str]:
+        prompts = [
+            format_generation_prompt(self.tokenizer, messages, self.model_name_or_path)
+            for messages in conversations
+        ]
         sampling_params = self.sampling_params_type(
             temperature=0,
             seed=seed,
             max_tokens=max_new_tokens,
         )
         result = self.llm.generate(
-            [prompt],
+            prompts,
             sampling_params,
             lora_request=self.lora_request,
             use_tqdm=False,
         )
-        return result[0].outputs[0].text.strip()
+        return [item.outputs[0].text.strip() for item in result]
 
 
 def urls(text: str) -> set[str]:
@@ -226,23 +257,37 @@ def allowed_video_indices(context: dict[str, list[dict[str, Any]]]) -> set[str]:
     }
 
 
-def predict_conversation(
+def predict_conversations(
     backend: GenerationBackend,
-    row: dict[str, Any],
+    rows: list[dict[str, Any]],
     seed: int,
     max_new_tokens: int,
-) -> list[dict[str, str]]:
-    reference = row["messages"]
-    first_user = {"role": "user", "content": reference[0]["content"]}
-    first_assistant = backend.generate([first_user], seed, max_new_tokens)
-    prediction = [first_user, {"role": "assistant", "content": first_assistant}]
-    if row.get("task_type") == "resume_diagnostic":
-        if len(reference) != 4 or reference[2].get("role") != "user":
-            raise ValueError("resume_diagnostic reference must contain four alternating messages")
-        follow_up = {"role": "user", "content": reference[2]["content"]}
-        final_assistant = backend.generate([*prediction, follow_up], seed, max_new_tokens)
-        prediction.extend([follow_up, {"role": "assistant", "content": final_assistant}])
-    return prediction
+) -> list[list[dict[str, str]]]:
+    predictions: list[list[dict[str, str]]] = []
+    for row in rows:
+        reference = row["messages"]
+        first_user = {"role": "user", "content": reference[0]["content"]}
+        predictions.append([first_user])
+        if row.get("task_type") == "resume_diagnostic":
+            if len(reference) != 4 or reference[2].get("role") != "user":
+                raise ValueError("resume_diagnostic reference must contain four alternating messages")
+
+    first_responses = backend.generate_batch(predictions, seed, max_new_tokens)
+    for prediction, response in zip(predictions, first_responses, strict=True):
+        prediction.append({"role": "assistant", "content": response})
+
+    diagnostic_indices = [index for index, row in enumerate(rows) if row.get("task_type") == "resume_diagnostic"]
+    if diagnostic_indices:
+        follow_up_conversations = []
+        for index in diagnostic_indices:
+            follow_up = {"role": "user", "content": rows[index]["messages"][2]["content"]}
+            predictions[index].append(follow_up)
+            follow_up_conversations.append(predictions[index])
+        final_responses = backend.generate_batch(follow_up_conversations, seed, max_new_tokens)
+        for index, response in zip(diagnostic_indices, final_responses, strict=True):
+            predictions[index].append({"role": "assistant", "content": response})
+
+    return predictions
 
 
 def strict_json(text: str) -> dict[str, Any] | None:
@@ -350,14 +395,21 @@ def evaluate_seed(
     rows: list[dict[str, Any]],
     seed: int,
     max_new_tokens: int,
+    batch_size: int,
 ) -> list[dict[str, Any]]:
     results = []
-    for row in rows:
+    for start in range(0, len(rows), batch_size):
+        batch = rows[start : start + batch_size]
         try:
-            prediction = predict_conversation(backend, row, seed, max_new_tokens)
-            results.append(score_prediction(row, prediction))
+            predictions = predict_conversations(backend, batch, seed, max_new_tokens)
         except Exception as error:  # One failed request must not erase the completed evaluation rows.
-            results.append(failed_result(row, error))
+            results.extend(failed_result(row, error) for row in batch)
+            continue
+        for row, prediction in zip(batch, predictions, strict=True):
+            try:
+                results.append(score_prediction(row, prediction))
+            except Exception as error:  # A scoring error must not erase the completed evaluation rows.
+                results.append(failed_result(row, error))
     return results
 
 
@@ -426,6 +478,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()) / "career-agent-eval")
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 43, 44])
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--batch-size", type=int, default=16, help="Conversations per local GPU generation batch.")
     parser.add_argument("--max-new-tokens", type=int, default=1024)
     parser.add_argument("--max-input-tokens", type=int, default=8192)
     parser.add_argument("--dtype", choices=("auto", "bfloat16", "float16"), default="bfloat16")
@@ -463,12 +516,17 @@ def build_backend(args: argparse.Namespace) -> GenerationBackend:
 
 def main() -> None:
     args = parse_args()
+    if args.batch_size < 1:
+        raise ValueError("--batch-size must be at least 1")
     rows = load_rows(args.eval_file, args.limit)
     backend = build_backend(args)
-    per_seed_results = {
-        str(seed): evaluate_seed(backend, rows, seed, args.max_new_tokens)
-        for seed in args.seeds
-    }
+    per_seed_results = {}
+    for seed in args.seeds:
+        started_at = time.perf_counter()
+        results = evaluate_seed(backend, rows, seed, args.max_new_tokens, args.batch_size)
+        per_seed_results[str(seed)] = results
+        elapsed_seconds = time.perf_counter() - started_at
+        print(f"[seed {seed}] evaluated {len(results)}/{len(rows)} rows in {elapsed_seconds:.1f}s", flush=True)
     combined = [result for results in per_seed_results.values() for result in results]
     report = {
         "model": args.model,
