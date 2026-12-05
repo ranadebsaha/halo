@@ -47,6 +47,22 @@ class GenerationBackend(Protocol):
     def generate(self, messages: list[dict[str, str]], seed: int, max_new_tokens: int) -> str: ...
 
 
+def format_generation_prompt(tokenizer: Any, messages: list[dict[str, str]], model_name: str) -> str:
+    """Format a conversation even when a base checkpoint has no chat template."""
+    if getattr(tokenizer, "chat_template", None):
+        return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+
+    if "gemma" in model_name.casefold():
+        turns = [
+            f"<start_of_turn>{message['role']}\n{message['content']}<end_of_turn>"
+            for message in messages
+        ]
+        return "\n".join([*turns, "<start_of_turn>model\n"])
+
+    turns = [f"{message['role'].title()}: {message['content']}" for message in messages]
+    return "\n\n".join([*turns, "Assistant:"])
+
+
 @dataclass
 class LocalBackend:
     model_name_or_path: str
@@ -81,10 +97,9 @@ class LocalBackend:
         self.torch.manual_seed(seed)
         if self.torch.cuda.is_available():
             self.torch.cuda.manual_seed_all(seed)
-        encoded = self.tokenizer.apply_chat_template(
-            messages,
-            tokenize=True,
-            add_generation_prompt=True,
+        prompt = format_generation_prompt(self.tokenizer, messages, self.model_name_or_path)
+        encoded = self.tokenizer(
+            prompt,
             return_tensors="pt",
             return_dict=True,
             truncation=True,
@@ -166,7 +181,7 @@ class VllmBackend:
             self.lora_request = request_module.LoRARequest("career-agent", 1, self.adapter_path)
 
     def generate(self, messages: list[dict[str, str]], seed: int, max_new_tokens: int) -> str:
-        prompt = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        prompt = format_generation_prompt(self.tokenizer, messages, self.model_name_or_path)
         sampling_params = self.sampling_params_type(
             temperature=0,
             seed=seed,
