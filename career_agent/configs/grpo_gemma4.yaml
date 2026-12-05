@@ -45,6 +45,11 @@ prompt_field: prompt
 test_size: 0.15
 
 # --- WhiteCircle reward ---
+# Before launch, configure and enable at least one policy in this private US
+# environment whose condition selects `message` events for role `assistant`.
+# Leaving `policies` unset intentionally scores every policy WhiteCircle returns;
+# do not add guessed policy IDs or `allow_unjudged`, which cannot replace a
+# policy verdict on the completion event.
 rewards:
   - source: whitecircle
     name: career_quality
@@ -74,6 +79,9 @@ max_completion_length: 1024
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: true
+# WhiteCircle scoring reads the normalized conversation/answer columns after
+# TRL builds each rollout; do not let the Trainer prune them.
+remove_unused_columns: false
 
 # --- LoRA ---
 # Before launching, initialize from the private Stage 1 adapter through Halo's
@@ -102,7 +110,9 @@ vllm_server_port: 8000
 vllm_group_port: 62016
 
 # --- Output ---
-output_dir: checkpoints/career-agent-gemma4-grpo-stage2
+# A fresh external directory per smoke run avoids stale state in the checkout.
+# Override to a persistent external volume only for an authorized longer run.
+output_dir: /tmp/career-agent-gemma4-grpo-stage2-%Y%m%d-%H%M%S
 save_strategy: steps
 save_steps: 5
 save_total_limit: 3
