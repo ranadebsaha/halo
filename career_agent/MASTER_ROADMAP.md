@@ -35,7 +35,15 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 - [x] Hardened provider generation: bounded exponential backoff with jitter, shared temporary cooldowns, safe task cancellation/collection before client shutdown, strict four-turn diagnostic validation, and source-only URL enforcement.
 - [x] Added a balanced `dsa_prep` source category and grounded generation tasks for adaptive DSA plans, ATS/resume and portfolio guidance, mock interviews, outreach templates, and 48-hour preparation.
 - [x] Made Baseten, OpenRouter, and Nebius the default generation providers; OpenAI and Mistral are now opt-in through `--include-reserved-providers`.
-- [ ] Scale the corpus with `--limit 45`.
+- [x] Expanded corpus discovery for all five categories: 27 NPTEL seed courses, diverse CS/AI/data/web/systems playlist seeds and searches, and broader job, event, and DSA queries.
+- [x] Updated Tavily requests to use its required bearer-authentication header and capped each API search at its 20-result maximum while preserving the overall per-category corpus target across many queries.
+- [x] Added key-redacted Tavily validation errors so a rejected request identifies its failing field rather than exposing only an HTTP status traceback.
+- [x] Corrected the HackerRank DSA query to include search terms in addition to its `site:` filter, as Tavily requires.
+- [x] Removed uncurated YouTube search discovery, added technical playlist relevance and spam rejection gates, widened individual DSA-practice URL coverage, relaxed valid NPTEL snippets, and exposed raw unique counts before the stratified split.
+- [x] Removed the smallest-category cap from stratified splitting: each category now retains its own unique valid records up to `--limit`, with its own 85/15 split.
+- [x] Added high-yield role, event, and topic-specific DSA discovery queries to raise the job, event, and practice-source floors.
+- [x] Added a manually dispatched GitHub Actions runner that can scrape or reuse the raw corpus, generate 5,000 train and 400 evaluation rows, validate contamination, upload the processed dataset privately to Hugging Face, and preserve a GitHub artifact backup.
+- [ ] Run the expanded corpus collection with `--limit 100`; confirm every category yields at least 35 valid English source records before proceeding.
 - [ ] Generate approximately 1,500–3,000 train and 250–350 evaluation rows; run contamination validation and audit 100 random training rows.
 - [ ] Upload `ranadebsaha/career-opportunity-agent-data` privately to Hugging Face.
 
@@ -63,9 +71,16 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 - 2026-12-05: Prompting and validation now require the diagnostic assistant's first turn to contain exactly three or four numbered, line-separated questions and no other questions. Assistant URLs are accepted only when copied from the row's source context, including rejection of unsolicited cloud/AWS links.
 - 2026-12-05: Corpus collection now requires a balanced `dsa_prep` category from verified LeetCode, Codeforces, CodeChef, GeeksforGeeks, HackerRank, and InterviewBit practice pages. New task types cover level-appropriate DSA, resume/portfolio, system-design and behavioral mocks, outreach, and 48-hour interview preparation without adding URLs outside each row's context.
 - 2026-12-05: Default generation order is Baseten, OpenRouter, then Nebius, with discovery preferring Qwen 2.5 72B, Llama 3.3 70B, and DeepSeek instruct-capable models when exposed. OpenAI and Mistral require the explicit `--include-reserved-providers` flag to conserve their credits.
+- 2026-12-05: Expanded corpus scaling inputs to avoid `stratified_split` being limited by scarce NPTEL or playlist records. The scraper now has 27 NPTEL course seeds plus broader official NPTEL queries, additional CS/AI/data/web/systems playlist seeds and searches, and wider job, event, and DSA query coverage. Validate the actual accepted count after each external crawl; source availability is dynamic.
+- 2026-12-05: `--limit` is the desired retained-record count per category, not a Tavily page size. Each Tavily request now uses its required bearer-authentication header and at most 20 results; the expanded query set supplies enough candidate pages.
+- 2026-12-05: Tavily failures now retain the category, query, status, and redacted response detail. This makes endpoint validation errors diagnosable without printing credentials.
+- 2026-12-05: Tavily rejects a query composed only of a `site:` operator. The HackerRank tutorial query now includes `JavaScript practice` and remains constrained to the intended domain path.
+- 2026-12-05: Playlist quality now comes only from the curated seed list; scraped YouTube search results are no longer admitted. A playlist needs technical/educational title or description evidence, at least five videos, and no blocked spam terms. The scraper prints raw unique counts for every category before splitting so a limiting category is immediately visible.
+- 2026-12-05: Corpus splitting no longer equalizes all categories to the smallest source pool. It sorts and caps each category independently, then assigns 15% of that category to evaluation, preserving zero source URL/title overlap across the split.
+- 2026-12-05: Added `.github/workflows/cloud_dataset_pipeline.yml` for a card-free, manually dispatched GitHub Actions run. It accepts corpus and generation limits plus scrape reuse, receives provider and Hugging Face credentials only through GitHub secrets, validates contamination before upload, writes processed JSONL to the private `ranadebsaha/career-opportunity-agent-data` dataset repository, and backs up `career_agent/data/` as a workflow artifact.
 - Generated datasets remain uncommitted under `career_agent/data/`; credentials stay only in `.env` and are never logged or committed.
 - Intended platforms: WhiteCircle, Google DeepMind Gemma 4, Modal, Baseten, Nebius, OpenRouter, Mistral, Firecrawl, Tavily, Hugging Face, and Lovable. Final writeup lists only platforms actually used and explains their use.
 
 ## Next Safe Action
 
-The participant runs the next generator test command. Inspect its redacted outcome, then adjust retry limits, concurrency, or validation only if evidence shows a remaining failure mode. Do not treat partial output as a valid dataset: run `check_contamination.py` and complete the 100-row audit before training.
+Dispatch the GitHub Actions dataset pipeline with the approved secrets and inspect its redacted output. Do not treat partial output as a valid dataset: require a successful contamination check and complete the 100-row audit before training.

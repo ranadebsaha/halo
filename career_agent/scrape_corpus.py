@@ -8,13 +8,14 @@ import re
 import subprocess
 from collections import defaultdict
 from pathlib import Path
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import urlparse
 
 import httpx
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent
 RAW = ROOT / "data" / "raw"
+TAVILY_MAX_RESULTS = 20
 CATEGORIES = ("job", "event", "youtube_playlist", "nptel", "dsa_prep")
 SEARCHES = {
     "job": (
@@ -25,6 +26,29 @@ SEARCHES = {
         "site:wellfound.com/jobs entry level AI engineer OR software engineer",
         "site:linkedin.com/jobs/view graduate software engineer OR data analyst",
         "site:indeed.com/viewjob junior software engineer OR data scientist",
+        "site:jobs.lever.co backend engineer OR frontend engineer OR full stack engineer entry level",
+        "site:boards.greenhouse.io backend engineer OR frontend engineer OR software engineer I",
+        "site:jobs.ashbyhq.com data engineer OR machine learning engineer OR graduate trainee",
+        "site:workatastartup.com/jobs backend OR frontend OR full stack engineer",
+        "site:wellfound.com/jobs SDE-1 OR software engineer I OR data engineer",
+        "site:jobs.lever.co new grad software engineer OR developer trainee",
+        "site:boards.greenhouse.io new graduate backend OR frontend OR machine learning",
+        "site:jobs.ashbyhq.com entry level full stack OR platform engineer",
+        "site:jobs.lever.co software engineer I OR SDE-1",
+        "site:boards.greenhouse.io software engineer I OR graduate trainee",
+        "site:jobs.ashbyhq.com frontend engineer entry level",
+        "site:workatastartup.com/jobs data analyst OR data engineer",
+        "site:wellfound.com/jobs machine learning engineer OR AI engineer",
+        "site:jobs.lever.co full stack developer junior",
+        "site:boards.greenhouse.io backend engineer new graduate",
+        "site:jobs.ashbyhq.com data analyst graduate",
+        "site:workatastartup.com/jobs frontend developer",
+        "site:wellfound.com/jobs backend developer entry level",
+        "site:jobs.lever.co data engineer junior",
+        "site:boards.greenhouse.io AI engineer entry level",
+        "site:jobs.ashbyhq.com software developer trainee",
+        "site:workatastartup.com/jobs machine learning engineer",
+        "site:wellfound.com/jobs full stack developer junior",
     ),
     "event": (
         "site:devpost.com hackathon apply",
@@ -32,11 +56,38 @@ SEARCHES = {
         "site:devfolio.co hackathon apply",
         "site:lu.ma AI coding workshop seminar",
         "site:eventbrite.com online software engineering AI workshop seminar",
+        "site:devpost.com hackathons AI OR web OR cloud OR data",
+        "site:unstop.com hackathons AI OR web development OR data science",
+        "site:devfolio.co hackathon AI OR blockchain OR web development",
+        "site:lu.ma machine learning OR data engineering OR cloud workshop",
+        "site:eventbrite.com hackathon AI OR web development OR cloud computing",
+        "site:devpost.com hackathon student developer",
+        "site:unstop.com competitions coding OR software engineering",
+        "site:devpost.com hackathons artificial intelligence",
+        "site:devpost.com hackathons cloud computing",
+        "site:devpost.com hackathons web development",
+        "site:unstop.com hackathons machine learning",
+        "site:unstop.com competitions data science",
+        "site:unstop.com workshops cloud computing",
+        "site:devfolio.co hackathon machine learning",
+        "site:devfolio.co hackathon web development",
+        "site:lu.ma artificial intelligence workshop",
+        "site:lu.ma web development workshop",
+        "site:lu.ma cloud computing seminar",
+        "site:eventbrite.com machine learning workshop",
+        "site:eventbrite.com data science hackathon",
+        "site:eventbrite.com web development workshop",
+        "site:eventbrite.com cloud computing seminar",
     ),
     "nptel": (
         "site:onlinecourses.nptel.ac.in programming data structures course weeks",
         "site:onlinecourses.nptel.ac.in machine learning artificial intelligence course syllabus",
         "site:nptel.ac.in/courses computer science engineering programming syllabus",
+        "site:onlinecourses.nptel.ac.in/e-learning/preview programming Python data structures algorithms",
+        "site:onlinecourses.nptel.ac.in/e-learning/preview databases operating systems computer networks",
+        "site:onlinecourses.nptel.ac.in/e-learning/preview artificial intelligence deep learning NLP",
+        "site:onlinecourses.nptel.ac.in/e-learning/preview data science cloud computing cybersecurity",
+        "site:onlinecourses.nptel.ac.in/noc preview computer science software engineering",
     ),
     "dsa_prep": (
         "site:leetcode.com/problemset data structures algorithms practice",
@@ -45,6 +96,34 @@ SEARCHES = {
         "site:geeksforgeeks.org data structures algorithms practice problems",
         "site:hackerrank.com/domains algorithms data structures practice",
         "site:interviewbit.com/practice programming interview questions",
+        "site:leetcode.com/problemset array string tree graph dynamic programming",
+        "site:leetcode.com/explore interview crash course",
+        "site:codeforces.com/edu two pointers binary search graphs",
+        "site:codechef.com/practice beginner data structures algorithms",
+        "site:geeksforgeeks.org/practice arrays linked list tree graph",
+        "site:geeksforgeeks.org/dsa dynamic programming greedy algorithms",
+        "site:hackerrank.com/domains/tutorials/10-days-of-javascript JavaScript practice",
+        "site:interviewbit.com/practice programming arrays strings graphs",
+        "site:leetcode.com/problems tree traversal binary tree practice",
+        "site:leetcode.com/problems graph BFS DFS shortest path practice",
+        "site:leetcode.com/problems dynamic programming practice",
+        "site:leetcode.com/problems binary search sorting practice",
+        "site:leetcode.com/problems string hashmap sliding window practice",
+        "site:leetcode.com/problems SQL database practice",
+        "site:codeforces.com/problemset trees graphs dynamic programming",
+        "site:codeforces.com/problemset binary search strings SQL",
+        "site:codechef.com/problems trees graphs dynamic programming",
+        "site:hackerrank.com/challenges SQL strings algorithms practice",
+        "site:interviewbit.com/problems binary tree graphs practice",
+        "site:interviewbit.com/courses/programming dynamic programming",
+        "site:leetcode.com/problems linked-list stack queue practice",
+        "site:leetcode.com/problems heap trie backtracking practice",
+        "site:codeforces.com/problemset greedy math strings",
+        "site:codechef.com/problems binary search strings",
+        "site:geeksforgeeks.org/courses data structures algorithms",
+        "site:hackerrank.com/challenges data structures trees graphs",
+        "site:leetcode.com/problems union find graph practice",
+        "site:codeforces.com/contest graph tree dynamic programming",
     ),
 }
 PLAYLIST_SEEDS = (
@@ -53,6 +132,11 @@ PLAYLIST_SEEDS = (
     "https://www.youtube.com/playlist?list=PLUl4u3cNGP63EdVPNLG3ToM6LaEUuStEY",
     "https://www.youtube.com/playlist?list=PLA89DCFA6ADACE599",
     "https://www.youtube.com/playlist?list=PL5-da3qGB5ID7YYAqireYEew2mWVvgmj6",
+    "https://www.youtube.com/playlist?list=PLhQjrBD2T383Xfn0zECHrOTpfOSlptPAB",
+    "https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ",
+    "https://www.youtube.com/playlist?list=PLZPZq0r_RZON1eaqfafTnEexRzuHbfZX8",
+    "https://www.youtube.com/playlist?list=PLillGF-RfqbYhQsN5WMXy6VsDMKGadrJ-",
+    "https://www.youtube.com/playlist?list=PL0Zuz27SZ-6M1J5I1w2-uZx36Qp6qhjG-",
 )
 NPTEL_SEEDS = (
     "https://onlinecourses.nptel.ac.in/noc21_cs21/preview",
@@ -61,13 +145,60 @@ NPTEL_SEEDS = (
     "https://onlinecourses.nptel.ac.in/noc24_cs54/preview",
     "https://onlinecourses.nptel.ac.in/noc24_cs60/preview",
     "https://onlinecourses.nptel.ac.in/noc26_cs01/preview",
+    "https://onlinecourses.nptel.ac.in/noc26_cs02/preview",
+    "https://onlinecourses.nptel.ac.in/e-learning/course/noc26_cs77",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc26_cs102",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc26_ee189",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc25_cs89",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc25_cs46",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc22_cs97",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc22_cs42",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc25_cs159",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc24_cs36",
+    "https://onlinecourses.nptel.ac.in/noc25_cs137/preview",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc26_cs76",
+    "https://onlinecourses.nptel.ac.in/e-learning/progress/noc26_cs99",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc26_ee53",
+    "https://onlinecourses.nptel.ac.in/e-learning/course/noc26_cs156",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc25_cs81",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc25_cs88",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc25_cs78",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc25_cs15",
+    "https://onlinecourses.nptel.ac.in/e-learning/preview/noc26_cs10",
+    "https://onlinecourses.nptel.ac.in/noc21_cs44/preview",
 )
 PLAYLIST_SEARCHES = (
     "computer science full course playlist",
     "data structures algorithms course playlist",
     "machine learning course playlist",
     "data analytics Python course playlist",
+    "CS50 computer science course playlist",
+    "freeCodeCamp Python full course playlist",
+    "freeCodeCamp JavaScript web development playlist",
+    "freeCodeCamp SQL database course playlist",
+    "Striver A2Z DSA course playlist",
+    "data structures algorithms interview preparation playlist",
+    "competitive programming Codeforces playlist",
+    "Andrej Karpathy neural networks deep learning playlist",
+    "StatQuest machine learning statistics playlist",
+    "web development HTML CSS JavaScript React playlist",
+    "Traversy Media full stack web development playlist",
+    "Net Ninja React Node JavaScript playlist",
+    "system design interview course playlist",
+    "backend engineering APIs databases course playlist",
+    "frontend development React TypeScript course playlist",
+    "data engineering SQL ETL course playlist",
+    "cloud computing DevOps Docker Kubernetes playlist",
+    "computer networks operating systems DBMS playlist",
+    "machine learning Python TensorFlow PyTorch playlist",
 )
+TECHNICAL_PLAYLIST_KEYWORDS = (
+    "algorithm", "data structure", "python", "java", "c++", "javascript", "react", "machine learning",
+    "deep learning", "neural", "calculus", "sql", "database", "system design", "computer science",
+    "programming", "web development", "software", "coding", "discrete math", "operating system", "network",
+    "cloud",
+)
+REJECTED_PLAYLIST_KEYWORDS = ("erotica", "audiobook", "rosary", "music video", "#shorts")
 LINKED_IMAGE_MARKDOWN = re.compile(r"\[!\[[^\]]*]\([^)]*\)]\([^)]*\)")
 IMAGE_MARKDOWN = re.compile(r"!\[[^\]]*]\([^)]*\)")
 MARKDOWN_LINK = re.compile(r"\[([^\]]+)]\([^)]+\)")
@@ -120,7 +251,14 @@ def is_allowed_url(category: str, url: str) -> bool:
     host = parsed.netloc.casefold().removeprefix("www.")
     path = parsed.path.casefold().rstrip("/")
     root_is_event = category == "event" and host.endswith(".devpost.com") and host != "www.devpost.com"
-    if parsed.scheme not in {"http", "https"} or not host or (not path and not root_is_event) or any(part in path for part in BLOCKED_PATH_PARTS):
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not host
+        or (not path and not root_is_event)
+        or any(part in path for part in BLOCKED_PATH_PARTS)
+        or "[" in url
+        or "]" in url
+    ):
         return False
     if category == "job":
         return (
@@ -148,12 +286,12 @@ def is_allowed_url(category: str, url: str) -> bool:
         )
     if category == "dsa_prep":
         return (
-            (host == "leetcode.com" and (path.startswith("/problemset") or path.startswith("/explore")))
-            or (host == "codeforces.com" and (path.startswith("/problemset") or path.startswith("/edu")))
-            or (host == "codechef.com" and (path.startswith("/practice") or path.startswith("/learn")))
-            or (host == "geeksforgeeks.org" and (path.startswith("/dsa") or path.startswith("/practice") or path.startswith("/explore")))
-            or (host == "hackerrank.com" and (path.startswith("/domains") or path.startswith("/skills-verification") or path.startswith("/interview")))
-            or (host == "interviewbit.com" and path.startswith("/practice"))
+            (host == "leetcode.com" and (path.startswith("/problemset") or path.startswith("/explore") or path.startswith("/problems/")))
+            or (host == "codeforces.com" and (path.startswith("/problemset") or path.startswith("/edu") or path.startswith("/contest/")))
+            or (host == "codechef.com" and (path.startswith("/practice") or path.startswith("/learn") or path.startswith("/problems/")))
+            or (host == "geeksforgeeks.org" and any(term in path for term in ("dsa", "practice", "explore", "coding", "interview")))
+            or (host == "hackerrank.com" and (path.startswith("/domains") or path.startswith("/challenges/") or path.startswith("/skills-verification") or path.startswith("/interview")))
+            or (host == "interviewbit.com" and (path.startswith("/practice") or path.startswith("/problems/") or path.startswith("/courses/programming")))
         )
     return True
 
@@ -169,15 +307,17 @@ def looks_english(text: str, metadata: dict) -> bool:
 def tavily_search(client: httpx.Client, key: str, category: str, query: str, limit: int) -> list[dict]:
     response = client.post(
         "https://api.tavily.com/search",
+        headers={"Authorization": f"Bearer {key}"},
         json={
-            "api_key": key,
             "query": query,
-            "max_results": limit,
+            "max_results": min(limit, TAVILY_MAX_RESULTS),
             "search_depth": "advanced",
             "include_raw_content": category == "nptel",
         },
     )
-    response.raise_for_status()
+    if response.is_error:
+        detail = response.text.replace(key, "[REDACTED]").replace("\n", " ")
+        raise RuntimeError(f"Tavily rejected {category!r} query {query!r}: HTTP {response.status_code}: {detail[:500]}")
     return [
         {
             "category": category,
@@ -208,7 +348,7 @@ def nptel_tavily_content(item: dict) -> str:
     content = clean_markdown(
         "\n".join(part for part in (item["title"], item.get("description", ""), item.get("raw_content", "")) if part)
     )
-    return content if len(content) >= 80 else ""
+    return content if len(content) >= 40 else ""
 
 
 def nptel_tavily_record(item: dict) -> dict | None:
@@ -216,7 +356,7 @@ def nptel_tavily_record(item: dict) -> dict | None:
     content = nptel_tavily_content(item)
     if not content or not looks_english(content, {}):
         return None
-    if not any(word in content.casefold() for word in ("course", "syllabus", "week", "module", "lecture")):
+    if not any(word in content.casefold() for word in ("course", "syllabus", "week", "module", "lecture", "nptel", "swayam")):
         return None
     return {
         "category": "nptel",
@@ -249,7 +389,7 @@ def firecrawl_extract(client: httpx.Client, key: str, item: dict) -> dict | None
         return None
     if item["category"] == "event" and not DATE_PATTERN.search(content):
         return None
-    if item["category"] == "nptel" and not any(word in content.casefold() for word in ("course", "syllabus", "week", "module", "lecture")):
+    if item["category"] == "nptel" and not any(word in content.casefold() for word in ("course", "syllabus", "week", "module", "lecture", "nptel", "swayam")):
         return None
     if item["category"] == "dsa_prep" and not any(word in content.casefold() for word in ("algorithm", "data structure", "problem", "practice")):
         return None
@@ -278,20 +418,6 @@ def run_yt_dlp(target: str) -> dict | None:
         return None
 
 
-def searched_playlist_urls(limit: int) -> list[str]:
-    urls = []
-    for query in PLAYLIST_SEARCHES:
-        search_url = f"https://www.youtube.com/results?search_query={quote_plus(query)}&sp=EgIQAw%253D%253D"
-        payload = run_yt_dlp(search_url)
-        if not payload:
-            continue
-        for entry in payload.get("entries", []):
-            url = entry.get("webpage_url") or entry.get("url", "")
-            if entry.get("_type") == "playlist" or "list=" in url:
-                urls.append(url)
-    return urls
-
-
 def playlist_record(url: str) -> dict | None:
     payload = run_yt_dlp(url)
     if not payload:
@@ -312,21 +438,28 @@ def playlist_record(url: str) -> dict | None:
                 "duration": entry.get("duration"),
             }
         )
-    if len(videos) < 8:
+    title = payload.get("title") or ""
+    description = clean_markdown(payload.get("description", ""))
+    playlist_text = f"{title}\n{description}".casefold()
+    if (
+        len(videos) < 5
+        or not any(keyword in playlist_text for keyword in TECHNICAL_PLAYLIST_KEYWORDS)
+        or any(keyword in playlist_text for keyword in REJECTED_PLAYLIST_KEYWORDS)
+    ):
         return None
     playlist_url = payload.get("webpage_url") or payload.get("original_url") or url
     return {
         "category": "youtube_playlist",
-        "title": payload.get("title") or "Coding and engineering playlist",
+        "title": title,
         "url": playlist_url,
-        "description": clean_markdown(payload.get("description", "")),
+        "description": description,
         "videos": videos[:15],
     }
 
 
 def youtube_playlists(limit: int) -> list[dict]:
     records = []
-    for url in dict.fromkeys((*PLAYLIST_SEEDS, *searched_playlist_urls(limit))):
+    for url in PLAYLIST_SEEDS:
         record = playlist_record(url)
         if record:
             records.append(record)
@@ -351,15 +484,14 @@ def stratified_split(items: list[dict], limit: int) -> tuple[list[dict], list[di
     grouped = defaultdict(list)
     for item in unique(items):
         grouped[item["category"]].append(item)
-    target_count = min(limit, *(len(grouped[category]) for category in CATEGORIES))
-    if target_count < 2:
-        counts = {category: len(grouped[category]) for category in CATEGORIES}
+    counts = {category: len(grouped[category]) for category in CATEGORIES}
+    if min(counts.values()) < 2:
         raise RuntimeError(f"every category needs at least 2 unique records for a stratified split; got {counts}")
     train, evaluation = [], []
     for category in CATEGORIES:
         records = grouped[category]
         records.sort(key=lambda item: hashlib.sha256(f"{category}:{item['url']}".encode()).hexdigest())
-        records = records[:target_count]
+        records = records[:limit]
         eval_count = max(1, round(len(records) * 0.15))
         evaluation.extend(records[:eval_count])
         train.extend(records[eval_count:])
@@ -391,7 +523,10 @@ def main() -> None:
                 if sum(record["category"] == category for record in items) >= args.limit:
                     break
     items.extend(youtube_playlists(args.limit))
-    train, evaluation = stratified_split(items, args.limit)
+    unique_items = unique(items)
+    counts = {category: sum(item["category"] == category for item in unique_items) for category in CATEGORIES}
+    print("collected unique per category:", counts)
+    train, evaluation = stratified_split(unique_items, args.limit)
     train_urls = {item["url"].casefold() for item in train}
     eval_urls = {item["url"].casefold() for item in evaluation}
     train_titles = {item["title"].casefold() for item in train}
