@@ -2,7 +2,7 @@
 
 ## Competition
 
-White Circle Halo Post-Training Competition. Cutoff: Dec 13, 11:59 PM PT / Dec 14, 1:29 PM IST. All training uses `whitehalo==1.3.0`.
+White Circle Halo Post-Training Competition. The competition rules are authoritative for the cutoff; the current upstream rule is Dec 10, 11:59 PM CET (10:59 PM UTC), so do not use the Dec 13 planning target for submission. All training uses `whitehalo==1.3.0`.
 
 ## Track and model
 
@@ -22,7 +22,20 @@ The agent helps freshers, tech and engineering graduates, and general graduates 
 
 ## Stack
 
-Tavily, Firecrawl, and `yt-dlp` collect sources. Nebius Token Factory is the primary OpenAI-compatible generation endpoint, with Baseten and OpenRouter fallbacks. WhiteCircle US-region GRPO reward, Modal and Hugging Face support training and hosting, and Lovable hosts the final web app and Gmail Refresh Updates UI. Credentials remain in `.env` and are never logged.
+Tavily, Firecrawl, and `yt-dlp` collect sources. Nebius Token Factory is the primary OpenAI-compatible generation endpoint, with Baseten and OpenRouter fallbacks. The WhiteCircle US-region reward environment is `5c5e3dcd-d703-4912-9bc4-aeba45c667c9`; Hugging Face supports private dataset/model storage and Lovable hosts the final web app and Gmail Refresh Updates UI. Credentials remain in `.env` and are never logged.
+
+## Iterative training and product workflow
+
+1. Generate and validate an initial practical batch of 400–500 train rows and 60–80 evaluation rows (default: 450/70), rather than training on tiny 100–200-row slices or waiting for a massive first batch.
+2. Train the initial SFT checkpoint on `ft-gemma` through `whitehalo==1.3.0`; use `ft-hf` with `Qwen/Qwen3-8B` only as the fallback track/model.
+3. Wire and test that private checkpoint with the pipeline and UI early. As additional validated rows are generated, run follow-up SFT passes from the latest checkpoint, then update the private model IDs used by the app and pipeline.
+4. After iterative SFT is stable, run WhiteCircle-rewarded GRPO and evaluate Base, SFT, and SFT+GRPO across three seeds before any publication decision.
+
+## Work rhythm and cost guardrails
+
+- Plan roughly 2–3 hours on weekdays and 10+ hours across Saturday and Sunday. While background generation or training runs, advance UI/app flow, email/calendar integration, and evaluation/configuration preparation.
+- Do not use bank cards, debit cards, or UPI. Skip any provider or execution path that requires a card on file, including Meta or Modal when card-gated; use only active card-free credits and platforms such as WhiteCircle, Hugging Face, Baseten, Nebius, OpenRouter, Tavily, Firecrawl, and Lovable.
+- Keep retry-safe provider generation enabled. Keep all development work in `ranadebsaha/halo-private` on `work` and in private Hugging Face repositories. Make nothing public or submit it without explicit participant authorization in that conversation.
 
 ## Data guarantees
 

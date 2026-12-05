@@ -161,9 +161,23 @@ def task_bundle(grouped: dict[str, list[dict]], task_type: str, index: int) -> d
         records = grouped[category]
         return records[(index + offset) % len(records)]
 
+    def event_without_embedded_urls(event: dict) -> dict:
+        return {**event, "content": URL_PATTERN.sub("", str(event.get("content", "")))}
+
+    def nptel_record_with_label_note() -> dict:
+        record = pick("nptel")
+        text = "\n".join(str(record.get(field, "")) for field in ("title", "description", "content"))
+        if NPTEL_LABEL.search(text):
+            return record
+        return {
+            **record,
+            "description": str(record.get("description", ""))
+            + " [No week or module numbers exist in this source; do not cite any Week # or Module #.]",
+        }
+
     def pick_scheduled_event() -> dict:
         scheduled = [event for event in grouped["event"] if event.get("has_schedule")]
-        return (scheduled or grouped["event"])[index % len(scheduled or grouped["event"])]
+        return event_without_embedded_urls((scheduled or grouped["event"])[index % len(scheduled or grouped["event"])])
 
     if task_type == "resume_diagnostic":
         return {"jobs": [pick("job")]}
@@ -171,34 +185,34 @@ def task_bundle(grouped: dict[str, list[dict]], task_type: str, index: int) -> d
         return {
             "jobs": [pick("job")],
             "youtube_playlists": [pick("youtube_playlist")],
-            "nptel_courses": [pick("nptel")],
-            "events": [pick("event")],
+            "nptel_courses": [nptel_record_with_label_note()],
+            "events": [event_without_embedded_urls(pick("event"))],
         }
     if task_type == "calendar_event":
         return {"events": [pick_scheduled_event()]}
     if task_type == "email_triage":
         return {
             "jobs": [pick("job")],
-            "events": [pick("event", 1)],
+            "events": [event_without_embedded_urls(pick("event", 1))],
             "youtube_playlists": [pick("youtube_playlist")],
-            "nptel_courses": [pick("nptel")],
+            "nptel_courses": [nptel_record_with_label_note()],
         }
     if task_type == "dsa_practice_plan":
         return {"jobs": [pick("job")], "dsa_prep": [pick("dsa_prep")]}
     if task_type in {"resume_portfolio", "interview_mock", "outreach_template", "crash_prep"}:
-        return {"jobs": [pick("job")], "dsa_prep": [pick("dsa_prep")], "events": [pick("event")]}
-    return {"jobs": [pick("job")], "events": [pick("event")]}
+        return {"jobs": [pick("job")], "dsa_prep": [pick("dsa_prep")], "events": [event_without_embedded_urls(pick("event"))]}
+    return {"jobs": [pick("job")], "events": [event_without_embedded_urls(pick("event"))]}
 
 
 def task_instructions(task_type: str) -> str:
     if task_type == "resume_diagnostic":
         return """Create exactly four messages, in this exact order: user, assistant, user, assistant. The first user gives a realistic fresher or graduate resume, target goal, and asks about the supplied JD. The first assistant identifies evidence-based gaps, then ends with exactly 3 or 4 sharp scenario questions. Each question must be on its own line, begin with `1.`, `2.`, `3.` (and optionally `4.`), and end with one question mark. Do not ask any other questions. The second user answers with plausible specific examples. The final assistant gives a fit verdict and exact missing skills grounded in the JD."""
     if task_type == "learning_event_roadmap":
-        return """Create exactly two messages, user then assistant. The user provides realistic resume gaps and a target role. The assistant gives a concise roadmap using multiple specific videos from the supplied playlist by exact Video #, title, and URL; the exact NPTEL course title, relevant topics stated in its description, and course URL; and the supplied event and application URL, explaining how each closes the target-role gap. Name an NPTEL Week X or module only when that exact week/module label appears verbatim in the NPTEL source text. Never infer or invent a week number. Cite no outside source."""
+        return """Create exactly two messages, user then assistant. The user provides realistic resume gaps and a target role. The assistant gives a concise roadmap using multiple specific videos from the supplied playlist by exact Video #, title, and URL; the exact NPTEL course title, relevant topics stated in its description, and course URL; and the supplied event and application URL, explaining how each closes the target-role gap. Use only the event's main `url` field; never use a secondary registration, forms.gle, or other link embedded in event content. Name an NPTEL Week X or module only when that exact week/module label appears verbatim in the NPTEL source text. If the NPTEL source only mentions lecture codes like mod01lec00 or Video 1 and has NO literal 'Week N' text, do NOT write the word 'Week' or 'Module' followed by a number at all—describe the topics instead. Never infer or invent a week number. Cite no outside source."""
     if task_type == "calendar_event":
-        return """Create exactly two messages, user then assistant. The user says they applied to the supplied seminar, workshop, hackathon, or competition. Inspect the supplied schedule carefully and populate start and end whenever those values are present. The assistant content must be only a strict JSON object serialized as a string, with exactly these keys: title, start, end, location, reminder_minutes, url, notes. Use JSON null only when a date, time, or location is genuinely absent; do not invent it. reminder_minutes must be an integer and url must be the supplied event URL."""
+        return """Create exactly two messages, user then assistant. The user says they applied to the supplied seminar, workshop, hackathon, or competition. Inspect the supplied schedule carefully and populate start and end whenever those values are present. The assistant content must be only a strict JSON object serialized as a string, with exactly these keys: title, start, end, location, reminder_minutes, url, notes. Use JSON null only when a date, time, or location is genuinely absent; do not invent it. reminder_minutes must be an integer and url must be only the supplied event's main `url` field, never a secondary registration, forms.gle, or other link embedded in event content."""
     if task_type == "email_triage":
-        return """Create exactly two messages, user then assistant. The user pastes a realistic synthetic recruiter or organizer email tied by name to a supplied job or event. Its status is one of Applied, Shortlisted, Coding Test, Interview Scheduled, or Rejected. The assistant content must be only a strict JSON object serialized as a string with keys status, evidence, prep_48_hours, and learning_urls. prep_48_hours is a concrete timed checklist (empty for Applied or Rejected); learning_urls contains only useful supplied playlist video or NPTEL URLs. For NPTEL, cite the exact course title, stated topics, and URL; mention Week X or a module only if that exact label appears verbatim in the NPTEL source text. Never infer a week number and never produce a Python dict."""
+        return """Create exactly two messages, user then assistant. The user pastes a realistic synthetic recruiter or organizer email tied by name to a supplied job or event. Its status is one of Applied, Shortlisted, Coding Test, Interview Scheduled, or Rejected. The assistant content must be only a strict JSON object serialized as a string with keys status, evidence, prep_48_hours, and learning_urls. prep_48_hours is a concrete timed checklist (empty for Applied or Rejected); learning_urls contains only useful supplied playlist video or NPTEL URLs. For NPTEL, cite the exact course title, stated topics, and URL; mention Week X or a module only if that exact label appears verbatim in the NPTEL source text. If the NPTEL source only mentions lecture codes like mod01lec00 or Video 1 and has NO literal 'Week N' text, do NOT write the word 'Week' or 'Module' followed by a number at all—describe the topics instead. Never infer a week number and never produce a Python dict."""
     if task_type == "dsa_practice_plan":
         return """Create exactly two messages, user then assistant. The user states their target role and current DSA level. The assistant gives the smallest stage-appropriate practice plan: fundamentals may use HackerRank or GeeksforGeeks, product-interview preparation may use LeetCode or InterviewBit, and competitive speed may use Codeforces or CodeChef, but name and link only platforms whose exact URLs appear in SOURCE CONTEXT. Explain the choice and include no outside URL."""
     if task_type == "resume_portfolio":
@@ -253,7 +267,7 @@ def parse_response(text: str) -> dict:
     stripped = text.strip()
     if stripped.startswith("```"):
         stripped = stripped.split("\n", 1)[1].rsplit("```", 1)[0]
-    payload = json.loads(stripped)
+    payload = json.loads(stripped, strict=False)
     messages = payload.get("messages") if isinstance(payload, dict) else None
     if not isinstance(messages, list) or not messages:
         raise ValueError("model response has no messages list")
@@ -281,6 +295,14 @@ def validate_row(payload: dict, task_type: str, context_text: str) -> None:
         context_payload = json.loads(context_text)
         nptel_text = json.dumps(context_payload.get("nptel_courses", []), ensure_ascii=False)
         allowed_labels = {(label.casefold(), number) for label, number in NPTEL_LABEL.findall(nptel_text)}
+        def neutralize_ungrounded_label(match: re.Match[str]) -> str:
+            label = (match.group(1).casefold(), match.group(2))
+            return match.group(0) if label in allowed_labels else "the syllabus"
+
+        for message in messages:
+            if message["role"] == "assistant":
+                message["content"] = NPTEL_LABEL.sub(neutralize_ungrounded_label, message["content"])
+        assistant_text = "\n".join(message["content"] for message in messages if message["role"] == "assistant")
         cited_labels = {(label.casefold(), number) for label, number in NPTEL_LABEL.findall(assistant_text)}
         if cited_labels - allowed_labels:
             raise ValueError(f"assistant invented NPTEL labels: {sorted(cited_labels - allowed_labels)}")

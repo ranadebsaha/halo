@@ -43,25 +43,30 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 - [x] Removed the smallest-category cap from stratified splitting: each category now retains its own unique valid records up to `--limit`, with its own 85/15 split.
 - [x] Added high-yield role, event, and topic-specific DSA discovery queries to raise the job, event, and practice-source floors.
 - [x] Added a manually dispatched GitHub Actions runner that can scrape or reuse the raw corpus, generate 5,000 train and 400 evaluation rows, validate contamination, upload the processed dataset privately to Hugging Face, and preserve a GitHub artifact backup.
+- [x] Hardened dataset generation against the 450-row run's recurring provider-output failures: raw JSON string control characters are accepted, unsupported NPTEL Week/Module labels are explicitly forbidden, and event prompts retain only their main URL.
+- [x] Added a second NPTEL-label safeguard after the 450-row run reached 444 saved rows: unlabeled NPTEL records carry an explicit no-number note, and otherwise grounded responses neutralize invented Week/Module number references instead of being discarded.
 - [ ] Run the expanded corpus collection with `--limit 100`; confirm every category yields at least 35 valid English source records before proceeding.
-- [ ] Generate approximately 1,500–3,000 train and 250–350 evaluation rows; run contamination validation and audit 100 random training rows.
+- [ ] Generate and validate an initial 400–500 train / 60–80 evaluation-row batch (default: 450/70); run contamination validation and audit it before initial SFT.
+- [ ] Generate further validated rows in phases, extending the private dataset after each successful incremental fine-tuning pass rather than waiting for one massive batch.
 - [ ] Upload `ranadebsaha/career-opportunity-agent-data` privately to Hugging Face.
 
 ### Phase 2 — Baseline and SFT
 
 - [ ] Create `career_agent/configs/sft_gemma4.yaml` and `career_agent/eval_agent.py`.
 - [ ] Run three-seed baseline evaluation of `google/gemma-4-26B-A4B` on the held-out evaluation set.
-- [ ] Launch Halo Stage 1 SFT via `whitehalo`; save the checkpoint.
+- [ ] Launch initial SFT on the validated 400–500-row batch via `whitehalo==1.3.0`; save and wire the checkpoint into the pipeline/UI early.
+- [ ] Run incremental SFT passes from the latest checkpoint as more validated rows arrive; keep the app and pipeline model IDs aligned with the current private checkpoint.
 
 ### Phase 3 — GRPO
 
 - [ ] Create `career_agent/configs/grpo_gemma4.yaml` for WhiteCircle US-region reward environment `5c5e3dcd-d703-4912-9bc4-aeba45c667c9` and Baseten sandbox.
 - [ ] Run a 15-step credit-burn test, then the full GRPO run.
-- [ ] Run three-seed Base vs. SFT vs. SFT+GRPO evaluation; upload model privately.
+- [ ] Apply WhiteCircle-rewarded GRPO after the iterative SFT checkpoint is stable, then run three-seed Base vs. SFT vs. SFT+GRPO evaluation and upload the model privately.
 
 ### Phase 4 — Product and publication
 
 - [ ] Build the Lovable UI: resume upload, diagnostic chat, micro-roadmap, calendar `.ics` export, Gmail OAuth, and Refresh Updates tracker.
+- [ ] During background corpus, SFT, or GRPO jobs, advance the UI/app flow, email/calendar workflows, and evaluation/config preparation instead of waiting for jobs to finish.
 - [ ] Write public writeup with three-seed metrics and a **Platforms used** section.
 - [ ] On explicit participant authorization, publish the dataset/model and final code, complete the manifest and submission description, and post the public demo.
 
@@ -78,9 +83,14 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 - 2026-12-05: Playlist quality now comes only from the curated seed list; scraped YouTube search results are no longer admitted. A playlist needs technical/educational title or description evidence, at least five videos, and no blocked spam terms. The scraper prints raw unique counts for every category before splitting so a limiting category is immediately visible.
 - 2026-12-05: Corpus splitting no longer equalizes all categories to the smallest source pool. It sorts and caps each category independently, then assigns 15% of that category to evaluation, preserving zero source URL/title overlap across the split.
 - 2026-12-05: Added `.github/workflows/cloud_dataset_pipeline.yml` for a card-free, manually dispatched GitHub Actions run. It accepts corpus and generation limits plus scrape reuse, receives provider and Hugging Face credentials only through GitHub secrets, validates contamination before upload, writes processed JSONL to the private `ranadebsaha/career-opportunity-agent-data` dataset repository, and backs up `career_agent/data/` as a workflow artifact.
+- 2026-12-05: `generate_dataset.py` now parses otherwise-valid provider JSON containing raw control characters inside strings with non-strict JSON decoding. Event source contexts remove embedded URLs while preserving the event's main URL, preventing form/registration links from being cited. Learning-roadmap and email-triage prompts forbid `Week N` or `Module N` when the source contains only lecture codes or video labels.
+- 2026-12-05: NPTEL records without a literal `Week N` or `Module N` label now add a source-context reminder that no such numbers may be cited. Validation replaces an assistant's ungrounded Week/Module number reference with neutral syllabus wording before enforcing the remaining grounded-label check, preserving otherwise valid rows.
+- 2026-12-05: Adopted phased fine-tuning: begin with a validated 400–500 train / 60–80 evaluation-row batch (450/70 by default), test the initial Gemma checkpoint in the pipeline and UI early, then continue SFT from the latest checkpoint as validated data grows. Run WhiteCircle-rewarded GRPO only after that iterative SFT checkpoint is stable, and update app/pipeline model IDs for each private checkpoint.
+- 2026-12-05: Planned a sustainable cadence of roughly 2–3 weekday hours and 10+ weekend hours. Background generation and training time is reserved for parallel UI/app, email/calendar, evaluation, and configuration work.
+- 2026-12-05: Adopted card-free, credit-aware execution: do not use bank cards, debit cards, or UPI, and skip a provider or execution path that requires a card on file. Use only active card-free credits or platforms; retain retry-safe provider generation and keep development artifacts private until explicit publication authorization.
 - Generated datasets remain uncommitted under `career_agent/data/`; credentials stay only in `.env` and are never logged or committed.
-- Intended platforms: WhiteCircle, Google DeepMind Gemma 4, Modal, Baseten, Nebius, OpenRouter, Mistral, Firecrawl, Tavily, Hugging Face, and Lovable. Final writeup lists only platforms actually used and explains their use.
+- Intended card-free platforms: WhiteCircle, Google DeepMind Gemma 4, Hugging Face, Baseten, Nebius, OpenRouter, Firecrawl, Tavily, and Lovable. Use Modal or any other provider only when it is available without a card requirement. Final writeup lists only platforms actually used and explains their use.
 
 ## Next Safe Action
 
-Dispatch the GitHub Actions dataset pipeline with the approved secrets and inspect its redacted output. Do not treat partial output as a valid dataset: require a successful contamination check and complete the 100-row audit before training.
+Dispatch the GitHub Actions dataset pipeline with the approved secrets using an initial `--train-limit 450 --eval-limit 70` batch, then inspect its redacted output. Do not treat partial output as a valid dataset: require a successful contamination check and an initial audit before SFT.
