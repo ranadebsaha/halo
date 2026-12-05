@@ -412,6 +412,43 @@ def load_existing(target: Path) -> tuple[list[dict], set[str]]:
     return rows, {row["example_id"] for row in rows}
 
 
+def prompt_only_rl_row(row: dict) -> dict:
+    """Strip SFT targets while preserving only rollout context and user requests."""
+    example_id = row.get("example_id")
+    task_type = row.get("task_type")
+    messages = row.get("messages")
+    if not isinstance(example_id, str) or not isinstance(task_type, str) or not isinstance(messages, list):
+        raise ValueError("RL export requires example_id, task_type, and a messages list")
+
+    prompt = []
+    for message in messages:
+        if not isinstance(message, dict) or set(message) != {"role", "content"}:
+            raise ValueError(f"{example_id} has an invalid message")
+        role, content = message["role"], message["content"]
+        if role not in {"system", "user", "assistant"} or not isinstance(content, str):
+            raise ValueError(f"{example_id} has an invalid message role or content")
+        if role in {"system", "user"}:
+            prompt.append({"role": role, "content": content})
+    if not prompt or not any(message["role"] == "user" for message in prompt):
+        raise ValueError(f"{example_id} has no user turn for an RL prompt")
+    return {"example_id": example_id, "task_type": task_type, "prompt": prompt}
+
+
+def export_prompt_only_rl_rows(source: Path, target: Path) -> int:
+    """Write a new local GRPO dataset without assistant training targets."""
+    if target.exists():
+        raise RuntimeError(f"Refusing to overwrite existing RL export: {target}")
+    rows = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines() if line]
+    exported = [prompt_only_rl_row(row) for row in rows]
+    if len({row["example_id"] for row in exported}) != len(exported):
+        raise ValueError("RL export has duplicate example_id values")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("x", encoding="utf-8") as handle:
+        for row in exported:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return len(exported)
+
+
 async def build(
     source: Path, target: Path, limit: int, workers: int, model: str | None, include_reserved_providers: bool
 ) -> int:
@@ -474,7 +511,18 @@ def main() -> None:
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--model", help="Explicit provider model ID; omit to discover one from /models.")
     parser.add_argument("--include-reserved-providers", action="store_true", help="Allow OpenAI and Mistral as fallbacks.")
+    parser.add_argument(
+        "--export-rl-prompts",
+        action="store_true",
+        help="Export prompt-only GRPO rows from an existing local SFT JSONL without calling a provider.",
+    )
+    parser.add_argument("--rl-input", type=Path, default=PROCESSED / "train.jsonl")
+    parser.add_argument("--rl-output", type=Path, default=PROCESSED / "grpo_train.jsonl")
     args = parser.parse_args()
+    if args.export_rl_prompts:
+        exported = export_prompt_only_rl_rows(args.rl_input, args.rl_output)
+        print(f"wrote {exported} prompt-only RL rows to {args.rl_output}")
+        return
     load_dotenv(ROOT.parent / ".env")
     train_count = args.train_limit if args.train_limit is not None else args.limit if args.limit is not None else 5000
     eval_count = args.eval_limit if args.eval_limit is not None else args.limit if args.limit is not None else 300
