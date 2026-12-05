@@ -28,7 +28,7 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 
 ## Live Progress Tracker
 
-### Phase 1 — Data and synthetic conversations (current)
+### Phase 1 — Data and synthetic conversations (complete initial batch)
 
 - [x] Built `scrape_corpus.py`, `generate_dataset.py`, and `check_contamination.py`.
 - [x] Passed the prior `--limit 5` smoke test with 0% contamination.
@@ -45,16 +45,19 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 - [x] Added a manually dispatched GitHub Actions runner that can scrape or reuse the raw corpus, generate 5,000 train and 400 evaluation rows, validate contamination, upload the processed dataset privately to Hugging Face, and preserve a GitHub artifact backup.
 - [x] Hardened dataset generation against the 450-row run's recurring provider-output failures: raw JSON string control characters are accepted, unsupported NPTEL Week/Module labels are explicitly forbidden, and event prompts retain only their main URL.
 - [x] Added a second NPTEL-label safeguard after the 450-row run reached 444 saved rows: unlabeled NPTEL records carry an explicit no-number note, and otherwise grounded responses neutralize invented Week/Module number references instead of being discarded.
-- [ ] Run the expanded corpus collection with `--limit 100`; confirm every category yields at least 35 valid English source records before proceeding.
-- [ ] Generate and validate an initial 400–500 train / 60–80 evaluation-row batch (default: 450/70); run contamination validation and audit it before initial SFT.
+- [x] Generated and audited the initial batch: 450 train rows and 70 held-out evaluation rows.
+- [x] Ran `check_contamination.py` on the initial batch with zero contamination.
+- [x] Uploaded the validated dataset privately to `ranadebsaha/career-opportunity-agent-data` (dataset commit `fb500bf1a926b6ebd1c75317af58ca9fcc152556`).
+- [ ] Run the expanded corpus collection with `--limit 100`; confirm every category yields at least 35 valid English source records before producing the next incremental batch.
 - [ ] Generate further validated rows in phases, extending the private dataset after each successful incremental fine-tuning pass rather than waiting for one massive batch.
-- [ ] Upload `ranadebsaha/career-opportunity-agent-data` privately to Hugging Face.
+- [x] Keep the initial and all later dataset revisions private until explicit publication authorization.
 
 ### Phase 2 — Baseline and SFT
 
 - [x] Created `career_agent/configs/sft_gemma4.yaml` and `career_agent/eval_agent.py` for attention-LoRA Gemma 4 SFT, exact Halo checkpoint resume, local Transformers/PEFT, direct vLLM, or OpenAI-compatible inference, three-seed evaluation, and deterministic grounding/format reports.
-- [ ] Run three-seed baseline evaluation of `google/gemma-4-26B-A4B` on the held-out evaluation set.
-- [ ] Launch initial SFT on the validated 400–500-row batch via `whitehalo==1.3.0`; save and wire the checkpoint into the pipeline/UI early.
+- [ ] On an already-active card-free GPU resource, run three-seed baseline evaluation of `google/gemma-4-26B-A4B` on the 70 held-out rows and retain the JSON/Markdown reports outside the checkout.
+- [ ] On the same eligible resource, launch the initial attention-LoRA SFT through the pinned Halo 1.3.0 image; write checkpoints to persistent scratch/volume storage, not the checkout.
+- [ ] If Gemma 4 capacity is unavailable without adding a payment method, skip it rather than adding one. Retarget the manifest and configuration only after choosing the backup `ft-hf` track with `Qwen/Qwen3-8B`.
 - [ ] Run incremental SFT passes from the latest checkpoint as more validated rows arrive; keep the app and pipeline model IDs aligned with the current private checkpoint.
 
 ### Phase 3 — GRPO
@@ -89,9 +92,12 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 - 2026-12-05: Planned a sustainable cadence of roughly 2–3 weekday hours and 10+ weekend hours. Background generation and training time is reserved for parallel UI/app, email/calendar, evaluation, and configuration work.
 - 2026-12-05: Adopted card-free, credit-aware execution: do not use bank cards, debit cards, or UPI, and skip a provider or execution path that requires a card on file. Use only active card-free credits or platforms; retain retry-safe provider generation and keep development artifacts private until explicit publication authorization.
 - 2026-12-05: Phase 2 now has a Gemma 4 attention-LoRA SFT config aligned with Halo 1.3.0's shipped Gemma/PEFT recipes: SDPA, completion-only `messages` training, rank-32 attention adapters, gradient checkpointing, a 4K sequence budget, private Hub splits, and exact `resume_from_checkpoint` support. The evaluator runs seeds 42/43/44 through local Transformers/PEFT, a direct vLLM model/adapter path, or an OpenAI-compatible endpoint and reports URL/video grounding, resume-diagnostic structure, calendar/email JSON schemas, and LinkedIn/X separation as JSON and Markdown.
+- 2026-12-05: The initial dataset milestone is complete: 450 train and 70 evaluation rows passed contamination checking with zero contamination and were uploaded only to the private `ranadebsaha/career-opportunity-agent-data` dataset repository (commit `fb500bf1a926b6ebd1c75317af58ca9fcc152556`). Baseline and SFT remain unrun.
+- 2026-12-05: Modal CLI availability alone is not authority to use Modal GPUs. Any Modal launch must first be confirmed as covered by active card-free access and must never trigger adding a bank card, debit card, or UPI payment. If that condition is not met, skip Modal and use another already-active card-free resource; do not substitute an unverified paid service.
+- 2026-12-05: Added `career_agent/modal_sft.py`, an inert Modal launcher for the three-seed base evaluation and initial Gemma 4 SFT. It pins the Blackwell Halo 1.3.0 image and `whitehalo==1.3.0`, receives the private Hugging Face token only through an existing Modal secret, downloads only `train.jsonl` and `eval.jsonl` to a persistent volume, and writes reports/checkpoints outside the checkout.
 - Generated datasets remain uncommitted under `career_agent/data/`; credentials stay only in `.env` and are never logged or committed.
 - Intended card-free platforms: WhiteCircle, Google DeepMind Gemma 4, Hugging Face, Baseten, Nebius, OpenRouter, Firecrawl, Tavily, and Lovable. Use Modal or any other provider only when it is available without a card requirement. Final writeup lists only platforms actually used and explains their use.
 
 ## Next Safe Action
 
-Finish and audit the initial 450/70 dataset, then run the new evaluator against the untouched base model for seeds 42, 43, and 44 before launching the first LoRA SFT checkpoint. The Phase 2 files are configured but remain unexecuted and must be validated in the Halo image.
+Confirm an active GPU resource that requires no new payment method and has access to the private Hugging Face dataset. Then run the evaluator against the untouched Gemma base for seeds 42, 43, and 44, save its reports on persistent external storage, and review them before launching the first LoRA SFT checkpoint in the pinned Halo 1.3.0 image. Do not run a Modal job merely because the CLI is configured; skip it if account setup asks for a card or other payment method.
