@@ -19,6 +19,19 @@ model_name_or_path: google/gemma-4-26B-A4B
 attn_implementation: sdpa
 moe_balancing: none
 expert_parallel_size: 1
+# The base tokenizer has no bundled chat template. Online GRPO renders every
+# prompt through `render_generation_prompt`, so install the project-owned
+# Gemma turn format before its dataset map runs.
+chat_template: |
+  {{- bos_token -}}
+  {%- for message in messages -%}
+  {%- set role = 'model' if message['role'] == 'assistant' else message['role'] -%}
+  {{- '<|turn>' + role + '\n' + message['content'] + '<turn|>\n' -}}
+  {%- endfor -%}
+  {%- if add_generation_prompt -%}
+  {{- '<|turn>model\n' -}}
+  {%- endif -%}
+force_chat_template: true
 
 # --- Reward-ready private dataset ---
 # Hugging Face Jobs mounts the private dataset repository at `/dataset`; this
