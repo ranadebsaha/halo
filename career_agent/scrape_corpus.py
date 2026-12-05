@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent
 RAW = ROOT / "data" / "raw"
-CATEGORIES = ("job", "event", "youtube_playlist", "nptel")
+CATEGORIES = ("job", "event", "youtube_playlist", "nptel", "dsa_prep")
 SEARCHES = {
     "job": (
         "site:jobs.lever.co junior software engineer OR data analyst OR machine learning engineer",
@@ -37,6 +37,14 @@ SEARCHES = {
         "site:onlinecourses.nptel.ac.in programming data structures course weeks",
         "site:onlinecourses.nptel.ac.in machine learning artificial intelligence course syllabus",
         "site:nptel.ac.in/courses computer science engineering programming syllabus",
+    ),
+    "dsa_prep": (
+        "site:leetcode.com/problemset data structures algorithms practice",
+        "site:codeforces.com/problemset algorithms problems",
+        "site:codechef.com/practice data structures algorithms",
+        "site:geeksforgeeks.org data structures algorithms practice problems",
+        "site:hackerrank.com/domains algorithms data structures practice",
+        "site:interviewbit.com/practice programming interview questions",
     ),
 }
 PLAYLIST_SEEDS = (
@@ -67,7 +75,7 @@ HTML_IMAGE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 BASE64_DATA = re.compile(r"data:image/[^;]+;base64,[A-Za-z0-9+/=]+", re.IGNORECASE)
 MARKDOWN_DECORATION = re.compile(r"(^|\s)[#>*_`~-]+(?=\s|$)")
 NAV_WORDS = {"home", "about", "contact", "privacy", "terms", "login", "sign up", "menu", "search", "share", "sponsors", "judges"}
-SIGNAL_WORDS = {"requirement", "qualification", "skill", "experience", "responsibil", "deadline", "date", "prize", "eligib", "apply", "syllabus", "week", "module", "course", "location", "duration"}
+SIGNAL_WORDS = {"requirement", "qualification", "skill", "experience", "responsibil", "deadline", "date", "prize", "eligib", "apply", "syllabus", "week", "module", "course", "location", "duration", "algorithm", "data structure", "problem", "practice"}
 BLOCKED_PATH_PARTS = ("/blog", "/tips", "/guide", "/article")
 GERMAN_MARKERS = ("datenschutz", "alle akzeptieren", "cookie-einstellungen", "stellenbeschreibung", "jetzt bewerben")
 DATE_PATTERN = re.compile(
@@ -137,6 +145,15 @@ def is_allowed_url(category: str, url: str) -> bool:
         return (
             host in {"onlinecourses.nptel.ac.in", "archive.nptel.ac.in", "onlinecourses.swayam2.ac.in"}
             or (host == "nptel.ac.in" and path.startswith("/courses/"))
+        )
+    if category == "dsa_prep":
+        return (
+            (host == "leetcode.com" and (path.startswith("/problemset") or path.startswith("/explore")))
+            or (host == "codeforces.com" and (path.startswith("/problemset") or path.startswith("/edu")))
+            or (host == "codechef.com" and (path.startswith("/practice") or path.startswith("/learn")))
+            or (host == "geeksforgeeks.org" and (path.startswith("/dsa") or path.startswith("/practice") or path.startswith("/explore")))
+            or (host == "hackerrank.com" and (path.startswith("/domains") or path.startswith("/skills-verification") or path.startswith("/interview")))
+            or (host == "interviewbit.com" and path.startswith("/practice"))
         )
     return True
 
@@ -233,6 +250,8 @@ def firecrawl_extract(client: httpx.Client, key: str, item: dict) -> dict | None
     if item["category"] == "event" and not DATE_PATTERN.search(content):
         return None
     if item["category"] == "nptel" and not any(word in content.casefold() for word in ("course", "syllabus", "week", "module", "lecture")):
+        return None
+    if item["category"] == "dsa_prep" and not any(word in content.casefold() for word in ("algorithm", "data structure", "problem", "practice")):
         return None
     return {
         "category": item["category"],
