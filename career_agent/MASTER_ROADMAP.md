@@ -55,9 +55,11 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 ### Phase 2 — Baseline and SFT
 
 - [x] Created `career_agent/configs/sft_gemma4.yaml` and `career_agent/eval_agent.py` for attention-LoRA Gemma 4 SFT, exact Halo checkpoint resume, local Transformers/PEFT, direct vLLM, or OpenAI-compatible inference, three-seed evaluation, and deterministic grounding/format reports.
+- [x] Created the dedicated `career_agent/configs/sft_qwen3.yaml` fallback: Qwen3 8B attention-and-MLP LoRA, its own assistant template, non-reentrant checkpointing, and the same private curated dataset. It is not a track switch and must not be used unless `ft-hf` is explicitly selected.
 - [ ] On an already-active card-free GPU resource, run three-seed baseline evaluation of `google/gemma-4-26B-A4B` on the 70 held-out rows and retain the JSON/Markdown reports outside the checkout.
 - [ ] On the same eligible resource, launch the initial attention-LoRA SFT through the pinned Halo 1.3.0 image; write checkpoints to persistent scratch/volume storage, not the checkout.
-- [ ] If Gemma 4 capacity is unavailable without adding a payment method, skip it rather than adding one. Retarget the manifest and configuration only after choosing the backup `ft-hf` track with `Qwen/Qwen3-8B`.
+- [ ] Modal B200 is card-gated and is therefore skipped. First preview a Hugging Face Job without submission; use it only when existing HF credits permit the requested hardware without adding payment. Otherwise use another already-active card-free resource.
+- [ ] If Gemma 4 capacity is unavailable on an eligible resource, explicitly select the `ft-hf` fallback, update the manifest and submission description together, then use `sft_qwen3.yaml` with `Qwen/Qwen3-8B`.
 - [ ] Run incremental SFT passes from the latest checkpoint as more validated rows arrive; keep the app and pipeline model IDs aligned with the current private checkpoint.
 
 ### Phase 3 — GRPO
@@ -95,9 +97,10 @@ Pipeline: `scrape_corpus.py` → raw train/eval corpora → `generate_dataset.py
 - 2026-12-05: The initial dataset milestone is complete: 450 train and 70 evaluation rows passed contamination checking with zero contamination and were uploaded only to the private `ranadebsaha/career-opportunity-agent-data` dataset repository (commit `fb500bf1a926b6ebd1c75317af58ca9fcc152556`). Baseline and SFT remain unrun.
 - 2026-12-05: Modal CLI availability alone is not authority to use Modal GPUs. Any Modal launch must first be confirmed as covered by active card-free access and must never trigger adding a bank card, debit card, or UPI payment. If that condition is not met, skip Modal and use another already-active card-free resource; do not substitute an unverified paid service.
 - 2026-12-05: Added `career_agent/modal_sft.py`, an inert Modal launcher for the three-seed base evaluation and initial Gemma 4 SFT. It pins the Blackwell Halo 1.3.0 image and `whitehalo==1.3.0`, receives the private Hugging Face token only through an existing Modal secret, downloads only `train.jsonl` and `eval.jsonl` to a persistent volume, and writes reports/checkpoints outside the checkout.
+- 2026-12-05: Modal B200 was confirmed to require a payment method, so it is excluded. Hugging Face Jobs is the first alternative to inspect through `--dry-run`; its H200 Halo 1.3.0 route is permitted only when existing credits cover it without adding payment. Added a dedicated Qwen3 8B fallback config rather than reusing Gemma 4 model or chat-template settings.
 - Generated datasets remain uncommitted under `career_agent/data/`; credentials stay only in `.env` and are never logged or committed.
 - Intended card-free platforms: WhiteCircle, Google DeepMind Gemma 4, Hugging Face, Baseten, Nebius, OpenRouter, Firecrawl, Tavily, and Lovable. Use Modal or any other provider only when it is available without a card requirement. Final writeup lists only platforms actually used and explains their use.
 
 ## Next Safe Action
 
-Confirm an active GPU resource that requires no new payment method and has access to the private Hugging Face dataset. Then run the evaluator against the untouched Gemma base for seeds 42, 43, and 44, save its reports on persistent external storage, and review them before launching the first LoRA SFT checkpoint in the pinned Halo 1.3.0 image. Do not run a Modal job merely because the CLI is configured; skip it if account setup asks for a card or other payment method.
+Run a no-cost Hugging Face Jobs dry-run for the Gemma baseline. If existing credits permit submission without a payment prompt, run the three-seed baseline, review the saved reports, then launch Stage 1 SFT. If not, use another active card-free GPU resource; if no eligible resource can run Gemma 4, explicitly switch to the Qwen3 8B fallback before any SFT launch.
