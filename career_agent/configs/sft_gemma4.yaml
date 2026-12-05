@@ -47,7 +47,7 @@ gradient_accumulation_steps: 8
 num_train_epochs: 2.0
 learning_rate: 1.0e-04
 lr_scheduler_type: cosine
-warmup_ratio: 0.05
+warmup_steps: 6
 
 # --- Checkpointing and phased resume ---
 output_dir: checkpoints/career-agent-gemma4-lora
