@@ -6,6 +6,9 @@
 # The trainer and vLLM server require separate GPUs. Start vLLM on the Google
 # base model at 127.0.0.1:8000; the trainer starts from the private Stage 1
 # adapter below and synchronizes that initialized policy before rollouts.
+# `docker-compose.vllm.yml` supplies the required NCCL weight-transfer, token-ID,
+# and processed-logprob server flags. Set VLLM_MODEL=google/gemma-4-26B-A4B,
+# VLLM_PORT=8000, VLLM_TP=1, and a server-only VLLM_CUDA_DEVICES value for it.
 # Then run:
 #   WHITECIRCLE_API_KEY=... halo launch grpo/online career_agent/configs/grpo_gemma4.yaml -n 1
 
@@ -75,7 +78,8 @@ use_vllm: true
 vllm_mode: server
 vllm_server_host: 127.0.0.1
 vllm_server_port: 8000
-vllm_group_port: 51216
+# Keep the NCCL rendezvous outside Linux's usual ephemeral port range (32768-60999).
+vllm_group_port: 62016
 
 # --- Output ---
 output_dir: checkpoints/career-agent-gemma4-grpo-stage2
