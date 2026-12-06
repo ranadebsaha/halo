@@ -135,6 +135,7 @@ async def resolve_provider_models(
     resolved = []
     secrets = [provider.key for provider in available]
     for provider in available:
+        print(f"discovering model for {provider.name}...", flush=True)
         try:
             resolved.append(ProviderModel(provider, await discover_model(client, provider)))
         except httpx.HTTPStatusError as error:
@@ -145,6 +146,7 @@ async def resolve_provider_models(
             print(str(error))
     if not resolved:
         raise RuntimeError("No provider exposed a usable model through GET /models")
+    print("using generation providers: " + ", ".join(f"{item.provider.name}/{item.model}" for item in resolved), flush=True)
     return resolved
 
 
@@ -450,7 +452,13 @@ def export_prompt_only_rl_rows(source: Path, target: Path) -> int:
 
 
 async def build(
-    source: Path, target: Path, limit: int, workers: int, model: str | None, include_reserved_providers: bool
+    source: Path,
+    target: Path,
+    limit: int,
+    workers: int,
+    model: str | None,
+    include_reserved_providers: bool,
+    task_schedule: list[str] | None = None,
 ) -> int:
     sources = json.loads(source.read_text(encoding="utf-8"))
     grouped = defaultdict(list)
@@ -462,10 +470,14 @@ async def build(
     existing, completed = load_existing(target)
     split_name = source.stem.removesuffix("_corpus")
     pending = []
+    if task_schedule is not None and len(task_schedule) != limit:
+        raise ValueError(f"task schedule has {len(task_schedule)} rows; expected {limit}")
     for index in range(limit):
         example_id = f"{split_name}-{index:06d}"
         if example_id not in completed:
-            task_type = TASK_TYPES[index % len(TASK_TYPES)]
+            task_type = task_schedule[index] if task_schedule is not None else TASK_TYPES[index % len(TASK_TYPES)]
+            if task_type not in TASK_TYPES:
+                raise ValueError(f"unsupported task type in schedule: {task_type}")
             pending.append((example_id, task_type, task_bundle(grouped, task_type, index), query_language(index)))
     if not pending:
         return len(existing)
@@ -484,23 +496,31 @@ async def build(
                 return {"example_id": example_id, "task_type": task_type, **row}
 
         tasks = [asyncio.create_task(one(*entry)) for entry in pending]
+        print(f"generating {len(pending)} {split_name} rows with concurrency {workers}...", flush=True)
+        written = 0
+        failures: list[Exception] = []
         try:
-            results = await asyncio.gather(*tasks, return_exceptions=True)
+            with target.open("a", encoding="utf-8") as handle:
+                for task in asyncio.as_completed(tasks):
+                    try:
+                        result = await task
+                    except Exception as error:
+                        failures.append(error)
+                        continue
+                    handle.write(json.dumps(result, ensure_ascii=False) + "\n")
+                    handle.flush()
+                    written += 1
+                    if written == 1 or written % 10 == 0 or written == len(pending):
+                        print(f"{split_name}: {len(existing) + written}/{limit} rows written", flush=True)
         except BaseException:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
-        successful = [result for result in results if isinstance(result, dict)]
-        failures = [result for result in results if isinstance(result, BaseException)]
-        with target.open("a", encoding="utf-8") as handle:
-            for row in successful:
-                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-                handle.flush()
         if failures:
             details = " | ".join(str(error) for error in failures[:3])
             raise RuntimeError(f"{len(failures)} rows failed after provider fallback: {details}")
-    return len(existing) + len(pending)
+    return len(existing) + written
 
 
 def main() -> None:
@@ -509,6 +529,10 @@ def main() -> None:
     parser.add_argument("--train-limit", type=int, default=None)
     parser.add_argument("--eval-limit", type=int, default=None)
     parser.add_argument("--concurrency", type=int, default=8)
+    parser.add_argument("--raw-root", type=Path, default=RAW, help="Directory holding train_corpus.json and eval_corpus.json.")
+    parser.add_argument("--processed-root", type=Path, default=PROCESSED, help="New directory for generated train/eval JSONL.")
+    parser.add_argument("--train-task-plan", type=Path, help="Optional JSON array of exactly train-limit task types.")
+    parser.add_argument("--eval-task-plan", type=Path, help="Optional JSON array of exactly eval-limit task types.")
     parser.add_argument("--model", help="Explicit provider model ID; omit to discover one from /models.")
     parser.add_argument("--include-reserved-providers", action="store_true", help="Allow OpenAI and Mistral as fallbacks.")
     parser.add_argument(
@@ -526,8 +550,19 @@ def main() -> None:
     load_dotenv(ROOT.parent / ".env")
     train_count = args.train_limit if args.train_limit is not None else args.limit if args.limit is not None else 5000
     eval_count = args.eval_limit if args.eval_limit is not None else args.limit if args.limit is not None else 300
-    train = asyncio.run(build(RAW / "train_corpus.json", PROCESSED / "train.jsonl", train_count, args.concurrency, args.model, args.include_reserved_providers))
-    evaluation = asyncio.run(build(RAW / "eval_corpus.json", PROCESSED / "eval.jsonl", eval_count, args.concurrency, args.model, args.include_reserved_providers))
+    def read_plan(path: Path | None, expected: int) -> list[str] | None:
+        if path is None:
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, list) or any(not isinstance(task, str) for task in payload):
+            raise ValueError(f"{path} must be a JSON array of task-type strings")
+        if len(payload) != expected:
+            raise ValueError(f"{path} has {len(payload)} task types; expected {expected}")
+        return payload
+
+    train_plan, eval_plan = read_plan(args.train_task_plan, train_count), read_plan(args.eval_task_plan, eval_count)
+    train = asyncio.run(build(args.raw_root / "train_corpus.json", args.processed_root / "train.jsonl", train_count, args.concurrency, args.model, args.include_reserved_providers, train_plan))
+    evaluation = asyncio.run(build(args.raw_root / "eval_corpus.json", args.processed_root / "eval.jsonl", eval_count, args.concurrency, args.model, args.include_reserved_providers, eval_plan))
     print(f"wrote {train} train and {evaluation} eval conversations")
 
 

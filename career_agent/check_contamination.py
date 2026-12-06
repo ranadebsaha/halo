@@ -1,6 +1,7 @@
 """Reject cross-split near duplicates and citations not present in their prompt context."""
 import json
 import re
+import argparse
 from pathlib import Path
 
 from rapidfuzz.fuzz import ratio
@@ -98,7 +99,10 @@ def validate_task(row: dict) -> None:
 
 
 def main() -> None:
-    train, evaluation = rows(ROOT / "data" / "processed" / "train.jsonl"), rows(ROOT / "data" / "processed" / "eval.jsonl")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--processed-root", type=Path, default=ROOT / "data" / "processed")
+    args = parser.parse_args()
+    train, evaluation = rows(args.processed_root / "train.jsonl"), rows(args.processed_root / "eval.jsonl")
     for row in train + evaluation:
         validate_task(row)
         validate_citations(row)

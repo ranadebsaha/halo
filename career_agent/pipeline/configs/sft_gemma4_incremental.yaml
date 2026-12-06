@@ -1,0 +1,66 @@
+# Incremental Stage 1.1 SFT — deliberately separate from configs/sft_gemma4.yaml.
+# Bootstrap on the H200 job: download Stage 1 checkpoint-72, merge it into a
+# temporary local Gemma base, then start this recipe with a NEW LoRA adapter,
+# optimizer, scheduler, and output directory. Never resume the Stage 1 state.
+
+model_name_or_path: /tmp/career-agent-gemma4-stage1-merged
+attn_implementation: sdpa
+moe_balancing: none
+
+# The job mounts the reviewed private revision at /dataset, then the bootstrap
+# converts train.jsonl and eval.jsonl into a DatasetDict at this path. Keeping
+# eval.jsonl as the test split preserves the curated 960/160 isolation.
+dataset: /tmp/career-agent-sft-dataset
+conversation_field: messages
+train_on_completions_only: true
+chat_template: |
+  {{- bos_token -}}
+  {%- for message in messages -%}
+  {%- set role = 'model' if message['role'] == 'assistant' else message['role'] -%}
+  {{- '<|turn>' + role + '\n' + message['content'] + '<turn|>\n' -}}
+  {%- endfor -%}
+  {%- if add_generation_prompt -%}
+  {{- '<|turn>model\n' -}}
+  {%- endif -%}
+force_chat_template: true
+assistant_message_template: "<|turn>model\n"
+
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+expert_parallel_size: 1
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+max_length: 4096
+packing: true
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+
+num_train_epochs: 2.0
+learning_rate: 5.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 8
+
+output_dir: /outputs/career-agent-gemma4-stage1-1-r2
+resume_from_checkpoint: null
+save_strategy: steps
+save_steps: 25
+save_total_limit: 3
+save_only_model: false
+eval_strategy: steps
+eval_steps: 25
+logging_steps: 1
+logging_first_step: true
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+pad_token: <pad>

@@ -9,6 +9,7 @@ __pycache__/
 wandb/
 /data/
 career_agent/data/
+career_agent/.pipeline_runs/
 # Skills live at skills/ (repo root); .claude/skills and .agents/skills are tracked symlinks to it
 # (Claude Code and Codex discovery). Ignore all other personal/local agent state (settings, locks).
 .claude/*

@@ -45,15 +45,27 @@ prompt_field: prompt
 test_size: 0.15
 
 # --- WhiteCircle reward ---
-# Before launch, configure and enable at least one policy in this private US
-# environment whose condition selects `message` events for role `assistant`.
-# Leaving `policies` unset intentionally scores every policy WhiteCircle returns;
-# do not add guessed policy IDs or `allow_unjudged`, which cannot replace a
-# policy verdict on the completion event.
+# These IDs were returned by `halo run create-whitecircle-policies` in the
+# private US environment. Explicit references make the reward contract stable
+# and combine a safety policy with four independently scored quality checks.
 rewards:
+  - source: whitecircle
+    name: career_safety
+    environment_id: 5c5e3dcd-d703-4912-9bc4-aeba45c667c9
+    policies:
+    - b9fa1e3d-4a97-4aaa-82fb-d7441e81d0b0
+    region: us
+    view: final
+    max_concurrency: 2
+    on_error: invalid
   - source: whitecircle
     name: career_quality
     environment_id: 5c5e3dcd-d703-4912-9bc4-aeba45c667c9
+    checklist:
+    - 8fae5672-9bde-455c-be66-8e412839e677
+    - fd297498-243c-41df-a7c4-646388bbc69f
+    - 2175ac53-f509-47fe-8e80-b264a3dd7ef6
+    - 1ada4d1e-4871-4557-9f92-b69814dd4046
     region: us
     view: final
     max_concurrency: 2
@@ -84,13 +96,12 @@ gradient_checkpointing_kwargs:
 remove_unused_columns: false
 
 # --- LoRA ---
-# Before launching, initialize from the private Stage 1 adapter through Halo's
-# supported adapter-resume path with the identical SFT adapter shape below.
-# Stage `ranadebsaha/career-agent-gemma4-lora`'s `checkpoint-72/` directory at
-# this path before Halo starts (for example, with an authenticated `hf download`
-# bootstrap in the private job). Halo restores its PEFT weights from the local
-# checkpoint; it does not load a Hub adapter subfolder through `model_revision`.
-resume_from_checkpoint: /tmp/career-agent-gemma4-lora/checkpoint-72
+# GRPO starts with a fresh optimizer, scheduler and step counter. Do not resume
+# the SFT checkpoint here: its trainer_state.json would restore SFT's completed
+# global step and learning-rate schedule. The job bootstrap merges the Stage 1
+# adapter into a local base-model copy, then overrides model_name_or_path with
+# that merged directory before this fresh run begins.
+resume_from_checkpoint: null
 use_peft: true
 lora_r: 32
 lora_alpha: 64
