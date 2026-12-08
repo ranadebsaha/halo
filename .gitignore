@@ -10,6 +10,9 @@ wandb/
 /data/
 career_agent/data/
 career_agent/.pipeline_runs/
+.hf_eval_bundle_*/
+.hf_eval_results/
+career_agent/.pipeline_runs/
 # Skills live at skills/ (repo root); .claude/skills and .agents/skills are tracked symlinks to it
 # (Claude Code and Codex discovery). Ignore all other personal/local agent state (settings, locks).
 .claude/*

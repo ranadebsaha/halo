@@ -183,6 +183,7 @@ class VllmBackend:
     dtype_name: str
     tensor_parallel_size: int
     max_model_len: int
+    max_lora_rank: int
     trust_remote_code: bool
 
     def __post_init__(self) -> None:
@@ -194,6 +195,7 @@ class VllmBackend:
             dtype=self.dtype_name,
             tensor_parallel_size=self.tensor_parallel_size,
             max_model_len=self.max_model_len,
+            max_lora_rank=self.max_lora_rank,
             trust_remote_code=self.trust_remote_code,
             enable_lora=bool(self.adapter_path),
         )
@@ -469,7 +471,7 @@ def markdown_report(report: dict[str, Any]) -> str:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, help="Local/HF model path or endpoint model name.")
-    parser.add_argument("--adapter", help="Optional local or Hub PEFT adapter path for the local backend.")
+    parser.add_argument("--adapter", help="Optional local or Hub PEFT adapter path for local or vLLM inference.")
     parser.add_argument("--tokenizer", help="Optional tokenizer path; defaults to --model.")
     parser.add_argument("--backend", choices=("local", "vllm", "openai"), default="local")
     parser.add_argument("--base-url", default="http://localhost:8000/v1")
@@ -484,6 +486,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dtype", choices=("auto", "bfloat16", "float16"), default="bfloat16")
     parser.add_argument("--tensor-parallel-size", type=int, default=1)
     parser.add_argument("--vllm-max-model-len", type=int, default=9216)
+    parser.add_argument("--vllm-max-lora-rank", type=int, default=16)
     parser.add_argument("--timeout", type=float, default=180.0)
     parser.add_argument("--trust-remote-code", action="store_true")
     return parser.parse_args()
@@ -502,6 +505,7 @@ def build_backend(args: argparse.Namespace) -> GenerationBackend:
             args.dtype,
             args.tensor_parallel_size,
             args.vllm_max_model_len,
+            args.vllm_max_lora_rank,
             args.trust_remote_code,
         )
     return LocalBackend(

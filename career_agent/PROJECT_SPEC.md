@@ -2,7 +2,7 @@
 
 ## Competition
 
-White Circle Halo Post-Training Competition. The competition rules are authoritative for the cutoff; the current upstream rule is Dec 10, 11:59 PM CET (10:59 PM UTC), so do not use the Dec 13 planning target for submission. All training uses `whitehalo==1.3.0`.
+White Circle Halo Post-Training Competition. The competition rules and organizer announcements are authoritative for the cutoff. The current upstream announcement is Dec 13, 11:59 PM PT (Dec 14, 7:59 AM UTC); verify the current Terms again before final submission. All training uses `whitehalo==1.3.0`.
 
 ## Track and model
 
@@ -11,6 +11,30 @@ Primary: `ft-gemma` with `google/gemma-4-26B-A4B`. Backup only: `ft-hf` with `Qw
 ## Audience and objective
 
 The agent helps freshers, tech and engineering graduates, and general graduates pursue concrete career goals using only evidence supplied in its conversation context.
+
+## Headline outcome and scope
+
+This is a readiness-to-action system, not a generic conversational career assistant. Given a reviewed candidate profile, target role and verified source context, it must:
+
+1. Ask exactly three or four relevant scenario questions before reaching a verdict.
+2. Explain the readiness verdict and smallest material skill gaps using only supplied evidence.
+3. Produce an editable, prioritized action plan containing only verified jobs, learning resources and events, with a source and selection reason for every recommendation.
+4. Carry accepted actions into calendar, application tracking and recruiter-mail follow-through without inventing status or outcomes.
+
+The trained model's measurable performance on this workflow is the primary competition artifact. The web application is the focused demonstration layer. UI breadth, visual novelty, durable chat memory and unrelated assistant features are out of the critical path until the model and evaluation gates pass.
+
+## Acceptance scorecard
+
+Stage 1.2 cannot become the final candidate merely because training finishes or token-level evaluation looks healthy. It must pass all of the following:
+
+- Resume diagnostic becomes meaningfully non-zero on the isolated deterministic evaluation and follows the exact question contract.
+- URL citation grounding and hallucination do not materially regress from Stage 1.1.
+- Video-index grounding, calendar schema, email schema and social-draft separation do not materially regress.
+- A fresh judge-style suite, isolated from training and the existing held-out set, confirms the improvement.
+- A small general instruction-following regression check remains healthy.
+- Base and trained scoring run through one documented command with pinned inputs and retained logs.
+
+No threshold may be relaxed after looking at Stage 1.2 outputs merely to make the candidate pass. Exact numeric acceptance margins must be fixed before the paired evaluation is launched.
 
 ## Required capabilities
 
@@ -45,7 +69,7 @@ The corpus has an 85% train / 15% evaluation split with no URL or title overlap.
 
 The reusable pipeline is staged and resumable: collect source provenance, generate grounded conversations, validate schemas/citations/duplicates/split isolation, warm-start SFT from the current adapter, evaluate, then prepare GRPO. A dry run never reads credentials, calls providers, launches jobs, uploads, or publishes. Local pipeline manifests default to `career_agent/.pipeline_runs/`, which is Git-ignored for easy inspection; a live stage records query hashes and source provenance, but never records a credential.
 
-Before a live 600-row generation run, the offline pipeline preflight must pass: the plan must be exactly 600 rows split 510 train / 90 evaluation, at least 25 reviewed source records must be validated, both raw corpus splits must cover job/event/YouTube/NPTEL/DSA categories without overlap, and the recipes must use fresh optimizer state for incremental SFT and GRPO. The incremental SFT recipe is separate from the original Stage 1 config: it merges the existing Stage 1 adapter into ephemeral local base weights, then creates a new LoRA/optimizer/scheduler over the mixed old+new data. It never resumes the old trainer state.
+Before a live generation run, the offline pipeline preflight must match the selected named profile. Stage 1.1 remains the historical 600-row, 510/90 profile; Stage 1.2 is the prepared 360-row, 306/54 profile. At least 25 reviewed source records must be validated, required source categories must remain isolated across train/evaluation, and the recipes must use fresh optimizer state. Stage 1.2 starts a new LoRA/optimizer/scheduler from the standalone Stage 1.1 full model and never resumes an earlier SFT or failed GRPO trainer state.
 
 Validation rejects known job-board/repost domains. Structurally valid search results still require primary-source review: company hiring, salary, visa, interview, deadline, and selection claims may come only from an official employer, university, government, or other reviewed first-party source. Aggregators never become training evidence merely because a search API returned them.
 
@@ -65,7 +89,15 @@ An HF dataset-repository volume is a directory of files, not a local Hugging Fac
 
 Because incremental SFT trains a fresh LoRA over an ephemeral merge of the prior adapter, its saved `adapter_config.json` names that ephemeral merged directory as its base. The incremental adapter is therefore an intermediate checkpoint, not a standalone Hub artifact. Export must reconstruct the prior merge, merge the incremental adapter into it, persist the resulting full model, and verify that full model before evaluation or publication; editing the adapter's base path to the raw upstream model would silently omit the prior Stage 1 delta.
 
-The first lossless Stage 1.1 export completed in HF Job `6b15aad2dccc34da945a8308`. It is a single 25,805,933,872-parameter Gemma 4 model with the Stage 1 and Stage 1.1 deltas folded into the same weights, stored privately as 11 full-model shards at `career-agent-gemma4-stage1-1-merged/`. It is usable as a standalone inference or fresh-GRPO initialization artifact, but it remains a candidate until deterministic task-level evaluation and a fresh Stage 1.1 WhiteCircle GRPO pass complete. The earlier Stage 1 GRPO checkpoint proves the topology and reward path only; it does not include the Stage 1.1 SFT update.
+The first lossless Stage 1.1 export completed in HF Job `6b15aad2dccc34da945a8308`. It is a single 25,805,933,872-parameter Gemma 4 model with the Stage 1 and Stage 1.1 deltas folded into the same weights, stored privately as 11 full-model shards at `career-agent-gemma4-stage1-1-merged/`. HF Job `6b165fc95f905d9800642107` verified those shards and completed the Stage 1.1 evaluation; corrected rank-32 Stage 1 job `6b1668d85f905d9800642613` completed the paired baseline. Both sides produced 210/210 successful generations over the same 70 held-out rows and seeds 42/43/44. Stage 1 → Stage 1.1: URL grounding 92.11% → 96.31%, URL hallucination 7.89% → 3.69%, URL-row accuracy 93.33% → 96.67%, calendar schema 0.00% → 80.95%, email-triage schema 0.00% → 57.14%, and social separation 14.29% → 28.57%; video-row accuracy declined 92.86% → 92.38%, and resume diagnostics remained 0.00%. Stage 1.1 therefore passes the comparative gate for grounding and structured tasks with both limitations retained. The earlier Stage 1 GRPO checkpoint proves the topology and reward path only; it does not include the Stage 1.1 SFT update.
+
+Fresh Stage 1.1 online GRPO smoke trainer job `6b16846b5f905d9800644477` completed 15/15 steps from the standalone Stage 1.1 model with a fresh optimizer, saved private adapter `career-agent-gemma4-stage1-1-grpo-smoke15/checkpoint-15`, and reported train loss 0.04043. The separate vLLM server and trainer formed NCCL weight sync, and Halo's parity probe measured 0.000 nats before training. WhiteCircle produced non-degenerate reward groups and learning updates, but the complete log contains repeated Event-level rate-limit failures and multiple groups with no valid reward. Competition projects currently start at 10 Events per fixed one-second window across all terms and keys. Future terms therefore use one concurrent completion, eight bounded retries and `on_error: invalid`, while the trainer allows 1,200 seconds for the 11-shard server to become ready. The checkpoint is a private smoke artifact, not an accepted quality improvement, until the same deterministic 70-row, seeds-42/43/44 comparison passes against standalone Stage 1.1.
+
+That paired evaluation completed in HF Job `6b168aba5f905d98006448e3`, with 210/210 successful generations and zero failures on each side. Stage 1.1 → Stage 1.1+GRPO: URL citation grounding 95.92% → 95.02%, URL hallucination 4.08% → 4.98%, URL-row accuracy 96.67% → 97.62%, video-row accuracy 93.33% → 91.90%, calendar schema 85.71% → 80.95%, email schema 52.38% → 52.38%, social separation 28.57% → 38.10%, and resume diagnostics 0.00% → 0.00%. The regression in grounding, hallucination, video rows and calendar outweighs the narrower URL-row and social gains. The GRPO smoke therefore fails the overall quality gate; standalone Stage 1.1 remains the current candidate and the smoke checkpoint must not seed a longer run.
+
+The next model iteration is Stage 1.2 targeted SFT, not a full data reset. Its 360-row consent-safe synthetic/licensed batch has now been generated and locally validated: 306 train and 54 isolated held-out rows, comprising 240 resume diagnostics, 80 learning/video roadmaps, 20 calendar examples, and 20 email-triage examples across both splits. Generation passed citation/schema and near-duplicate contamination checks; it did not upload or train anything. After an approved merge with Stage 1.1, expected totals are 1,266 train, 214 held-out evaluation, and 1,266 prompt-only GRPO rows. Those combined counts remain planned until the merge gate passes. The SFT recipe starts from the standalone Stage 1.1 full model with a fresh LoRA, optimizer, and scheduler, one epoch, and a lower `2e-5` learning rate. It uses Halo 1.3 activation checkpointing and never restores the failed GRPO or earlier SFT trainer state.
+
+Stage 1.2 is accepted only if a paired deterministic evaluation shows a meaningful resume-diagnostic gain while preserving URL citation grounding, hallucination rate, video grounding, calendar schema, email schema, and social-draft separation. Fresh judge-style examples remain separate from both training and the existing held-out set. UI work demonstrates the useful workflow but does not substitute for model/evaluation evidence or the competition's public reproducibility requirements.
 
 Real resumes, CVs, and biodata are sensitive personal data. They are never collected from friends, users, or the open web for training by default. They may be used only after explicit written consent for the stated training purpose, de-identification (name, contact details, addresses, identifiers, employer-sensitive facts, and free-text identifiers removed), a documented retention/deletion policy, and an isolated split that cannot enter evaluation. Public/licensed resume examples and controlled synthetic profiles are preferred. Resume-diagnostic improvements require targeted, rubric-scored four-turn examples and a held-out diagnostic suite; adding more unreviewed resumes alone is not an acceptable quality strategy.
 
@@ -73,9 +105,13 @@ Real resumes, CVs, and biodata are sensitive personal data. They are never colle
 
 ### Product story
 
-A candidate arrives at a trustworthy career workspace, signs in with Google, reviews a parsed resume, states a career goal, and receives a private workspace for grounded guidance. The product helps them set target roles and companies, answer scenario diagnostics, follow a small evidence-backed roadmap, track applications and events, triage recruiter messages, and draft separate LinkedIn and X updates after a genuine milestone. It must never invent an opportunity, resource, employer claim, score, or outcome.
+A candidate arrives at a trustworthy career workspace, signs in, reviews a parsed profile and states a target role. Before recommending anything, the agent asks three or four scenario questions and returns an evidence-based readiness verdict. It then converts only verified jobs, resources and events into an editable prioritized execution plan. Accepted actions flow into calendar, application tracking and recruiter-mail follow-through. The interface always distinguishes source-backed facts, candidate-entered information and model suggestions, and never invents an opportunity, resource, employer claim, score or outcome.
 
-The current web application is a private, local-first prototype. Its product brand is **RDS Career Atlas**. Local SQLite persistence, authenticated cookie-session boundaries, and deterministic structured fixtures are available; live model and email integrations are not. A Google OAuth Web client is configured in Google Cloud for local testing with the approved `http://localhost:8000/api/auth/google/callback` redirect URI and a participant test user. Its client credentials exist only in the git-ignored backend `.env`; OAuth implementation and browser verification remain pending. A task may improve the visual product without claiming that it has connected a live model, OAuth provider, database, or email provider before that integration exists and is tested.
+The current web application is a private, local-first prototype. Its product brand is **RDS Career Atlas**. Local SQLite persistence, authenticated cookie-session boundaries, deterministic structured fixtures, and local Google OAuth are implemented. Typed live-model routes exist behind server-only configuration, but browser verification against the temporary private H200 endpoint remains explicitly deferred; Gmail and Google Calendar integrations do not exist. Client credentials remain only in the git-ignored backend `.env`. A task may improve the product without claiming that a provider, deployment, or external integration is live before that exact path is tested.
+
+Guidance-chat memory is bounded request context, not persistent model state. The browser submits its active conversation on each call; the backend removes client-supplied system messages and forwards at most the latest 20 user/assistant messages and 24,000 characters alongside the trusted system prompt and current grounded source context. This allows follow-up questions within the open page. The transcript is intentionally not stored, so refresh, logout, or a new device starts a new conversation. Durable memory requires a separately approved user-scoped schema plus retention, deletion, summarization and context-budget rules.
+
+The approved preparation path for temporary live verification is an authenticated HF Jobs vLLM server, not a permanent deployment. `career_agent/deployment/hf_jobs/submit_stage1_1_inference.sh` defaults to dry-run, mounts the private Stage 1.1 Bucket without copying its 51.6 GB weights, exposes only authenticated port 8000, and hard-stops after two H200 hours. The verified dry-run on 2026-12-08 submitted no job. A live launch, token export, and resulting compute charge still require explicit participant approval in the launch conversation; a public exposed port is prohibited.
 
 ### Design contract: Quiet Career OS
 
@@ -226,6 +262,147 @@ After completing one task, the agent updates `MASTER_ROADMAP.md`, reports the ve
 **Scope:** Playwright flows, keyboard/accessibility checks, responsive visual review, API authorization tests, error-state review, privacy/retention review, and deployment runbook planning.
 
 **Acceptance:** critical flows pass locally; no secrets in Git; no unauthorised public deployment; deployment proposal states host, cost/card implications, domain, OAuth redirects, HTTPS/cookies, database, file storage, deletion policy, monitoring, and rollback. Deployment itself needs a separate participant instruction.
+
+## Participant-directed product flow rebuild
+
+This section is the product-flow authority for work after Task 13. It translates the participant's December 7 walkthrough into an implementation sequence. Existing security, privacy, grounding, authentication, and Quiet Career OS rules still apply. A visual redesign must not weaken those contracts or present a planned integration as live.
+
+### Product outcome
+
+RDS Career Atlas is one guided career journey, not a directory of unrelated tools. A first-time user should not land on a dashboard containing every feature. After Google sign-in, the product guides the user through profile setup, a goal-specific diagnostic, and then opens a personalized workspace whose central object is a visual career map. The map, recommendations, activity, job matches, assistant, and calendar all reflect the same user-scoped profile and verified evidence.
+
+### Canonical first-use journey
+
+1. **Authenticated entry:** after sign-in, the server determines whether the account has completed the current onboarding version. Returning users go directly to their workspace. A first-time or incomplete user enters a focused setup flow; the full workspace navigation stays hidden.
+2. **Resume-first profile input:** the user may upload a PDF/DOCX or explicitly continue without one. Once secure parsing is approved and implemented, the resume is parsed before the editable profile form opens. Every available structured field is carried forward into that form: education, fresher/experience status, employment history, internships, skills, projects, certifications, achievements, contact/profile details where appropriate, and any other supported evidence actually present in the resume. Missing or uncertain fields remain visibly incomplete instead of being invented. Until secure parsing is approved, this step remains metadata-only and says so.
+3. **Review and complete current profile:** show one reviewable form containing the parsed/manual education, experience, internships, skills, projects, certifications, achievements, preferred work mode, current location, and up to five preferred locations. Auto-filled values are visibly marked as resume-extracted, remain fully editable, and are not persisted as reviewed profile facts until the user confirms the form. A user who skips resume starts with the same empty/manual form. Skill and location fields use accessible suggestions plus an `Other`/free-text path; suggestions never become unverified factual claims. Career goal is chosen only after the current profile is reviewed. `preparation_focus` is not asked because assessment derives the relevant direction and gaps.
+4. **Choose how to set the goal:** present two equal paths after profile completion:
+   - **I know my goal:** enter/select target roles and optional target companies using editable suggestions plus an `Other` path, then take a goal-specific diagnostic.
+   - **Help me discover suitable careers:** take an adaptive discovery assessment first; the product then recommends career paths and job-role families for review. Nothing is saved as the user's goal until the user explicitly selects and confirms one recommendation.
+5. **Adaptive assessment:** ask 5-10 questions. In discovery mode, questions derive from reviewed education, experience, internships, skills, projects and resume evidence, and explore aptitude, problem-solving, domain interest, working preferences and demonstrated experience without assuming a target. In known-goal mode, questions additionally use the selected role/company evidence and may cover coding, DSA, SQL/domain knowledge, reasoning, behavioral and resume/project scenarios. The next question may adapt to prior answers, but the session remains within 5-10 total questions; it never grows merely to punish a weak answer.
+6. **Assessment and career recommendations:** return evidence-linked dimension feedback and a transparent diagnostic coverage score. Discovery mode also returns a small ranked set of plausible career paths and job-role families, with profile/test evidence for each match, missing requirements, current demand evidence, market/source freshness and limitations. Current-market claims must come from recently verified supplied sources, never from model memory alone. Never describe a result as hiring probability, selection probability, guaranteed aptitude or a guarantee of job readiness. Show strengths, gaps, why each suggestion exists, and the next recommended action.
+7. **Goal confirmation and workspace reveal:** the user reviews a recommendation, may compare alternatives or choose `Other`, and explicitly confirms the career goal. Only then does the server persist it as the active goal and construct the career map. After a valid assessment and confirmed goal, open the full workspace with accessible visual/list parity, current stage, target outcome, prioritized steps, persisted-evidence progress, and one clear next action.
+
+If the user skips a resume, setup and diagnostic still work from manually entered profile evidence. If parsing fails, the original file is not treated as parsed and the user may retry, replace it, or continue manually. If the user skips or abandons required profile fields, the server-owned onboarding state resumes at the first incomplete step on the next visit.
+
+### Profile lifecycle
+
+The Profile destination always offers **Edit profile**. Editing reopens the same reviewed multi-step form with current values prefilled; changes remain a draft until the user reviews and confirms them. Existing reviewed data stays active if the edit is cancelled, and a failed save never partially replaces it.
+
+Profile also offers two clearly different destructive actions:
+
+- **Delete career profile:** deletes resume metadata and extraction drafts, reviewed profile sections, targets/preferences, diagnostic attempts and derived career-map/recommendation state that cannot remain truthful without that profile. It preserves the Google-linked account and active authentication identity, resets the current onboarding version to its first step, and routes the user into fresh setup. Before deletion, the UI lists the categories that will be removed, requires an explicit typed confirmation plus a final destructive action, and gives a clear success/failure result. The deletion is one server transaction and is user-scoped; partial deletion is not allowed.
+- **Delete account:** the existing full-erasure action deletes the account, sessions and every user-owned record. It remains visually and verbally distinct from deleting only the career profile.
+
+Neither action claims that an external provider copy was deleted unless that provider deletion actually succeeded. Once real resume storage exists, Delete career profile must include the raw-file/provider deletion contract and fail loudly or report a recoverable pending-deletion state when external cleanup cannot complete.
+
+### Authenticated information architecture
+
+The permanent primary navigation is deliberately small:
+
+- **Workspace:** career map, current progress, next action, recommendations, nearby/remote events, and recent activity.
+- **Jobs:** verified openings ranked by evidence-based fit, with gaps, provenance, freshness, and direct official application links.
+- **Calendar:** month/agenda views for saved events, learning plans, deadlines, and completion history.
+- **Activity:** applications, registrations, completed learning, attended events, diagnostic attempts, and resume-update suggestions.
+- **Profile:** identity, reviewed resume data, education, experience, skills, goals, companies, locations, preferences, privacy, and integrations.
+
+The contextual career assistant is a collapsible right rail on desktop and a drawer on smaller screens. Onboarding, diagnostic, roadmap, sources, mail triage, and social drafts are flows or secondary destinations, not an eleven-item permanent navigation menu. Existing routes may remain during migration, but duplicate or obsolete entry points are removed only after their replacement and regression coverage exist.
+
+### Workspace and career-map contract
+
+The workspace is not a generic card grid. Its main panel is a responsive career map with nodes for `Now`, prioritized gaps, recommended actions, milestones, and `Target`. Each node has a status, evidence/reason, and a single action. The same data must render as an accessible ordered outline for keyboard and screen-reader users and as the mobile default; the graphic cannot be the only representation.
+
+Progress changes only from persisted evidence: diagnostic attempts, completed development actions, saved/attended events, application activity, and reviewed profile updates. Recommendations are an extensible action model, not a fixed course/video list. Depending on the role and recorded gap, an action may be an exact YouTube video or playlist item, NPTEL/course module, LeetCode/Codeforces/CodeChef/HackerRank/GeeksforGeeks problem or contest, research paper, documentation/tutorial, coding lab, project exercise, mock interview, group-discussion practice room, communication exercise, certification, seminar, workshop, webinar, hackathon, competition, community session, or another evidence-backed activity required by that target. Each action names its type, exact title, direct canonical practice/resource link, verified source, reason for recommendation, expected outcome, and language/difficulty/duration where known. A recommendation without a verified actionable destination remains unavailable rather than becoming an invented placeholder.
+
+Completing any development action may generate a reviewable suggestion to add a demonstrated skill, project, certification, achievement, or participation record to the profile/resume; it never edits a resume automatically. The action taxonomy must be extendable without a database migration or a UI redesign for every new type, while still validating common fields and rendering an honest fallback label for a new type.
+
+Events are goal-related. Remote events may come from any location; in-person results default to the user's chosen radius (50 km, optionally 100 km) and current/preferred locations. When location accuracy is unavailable, the UI says distance is unknown instead of estimating it.
+
+### Diagnostic integrity and scoring policy
+
+The product asks users to answer in their own words and may show a non-punitive paste warning, elapsed-time context, or an integrity affirmation. It must not claim that an AI detector can reliably prove authorship, and it must not disable copy/paste globally: that is bypassable, harms accessibility, and would create false confidence. Diagnostic feedback evaluates the answer itself and records which rubric evidence was present or missing.
+
+Coding answers use an editor appropriate to the question. Text and code remain user-controlled personal data. Questions and scoring rubrics must be versioned so a later attempt can be interpreted correctly. A score is accompanied by its dimensions, evidence, rubric version, and limitations.
+
+Assessment has two explicit modes: `career_discovery` and `goal_diagnostic`. A discovery result is a decision aid, not a personality verdict. Each recommended path identifies which reviewed profile facts and answer evidence support it, which evidence is missing or contradictory, and which verified market sources support any current-demand statement. The model cannot silently convert a suggestion into the active goal. If live market context is unavailable or stale, the UI may show profile-fit suggestions but must label market analysis unavailable rather than imply recency.
+
+### Grounded discovery and job matching
+
+Internet discovery and model ranking are separate stages. A provider collects candidate jobs, companies, courses, videos, seminars, workshops, webinars, and hackathons; a provenance gate validates canonical URL, source, observed time, location/mode, and relevant factual fields; only then may the model rank or explain them.
+
+Prefer official employer career pages and first-party event/course sources. Do not scrape LinkedIn, Indeed, or another service unless its terms and an approved API or collection method permit it. Aggregators may help discover an item but cannot be the sole evidence for hiring, salary, visa, deadline, or selection claims. Job match displays fit dimensions and missing evidence, never a fabricated universal percentage. A direct application link is shown only when its verified source supplies one.
+
+### Assistant context and memory
+
+The assistant should normally answer briefly and expand when the question requires it. Its trusted context may include the current reviewed profile, goal, diagnostic summary, career-map state, recent activity, saved opportunities/events, and explicitly selected conversation summaries. It must not receive raw provider credentials, unrelated mail, or the entire database.
+
+Durable memory is application-managed, user-scoped data, not an implicit model capability. A future implementation stores bounded conversation summaries with timestamps, provenance, retention/deletion behavior, and a visible user control to clear them. Until that schema is approved, the existing bounded in-page context remains the only chat memory and must not be described as cross-session memory.
+
+### Calendar, mail, and Google integration boundaries
+
+The internal calendar holds events, learning plans, deadlines, and completion history. Only user-approved external events/deadlines are candidates for Google Calendar sync; private learning history remains internal by default. Calendar sync requires separate Google Calendar scopes, explicit consent, token storage/rotation/revocation, and a tested failure path.
+
+Reading Gmail is a separate sensitive integration, not a consequence of Google sign-in. It requires participant approval, minimal Gmail scopes, Google verification/consent planning, encrypted server-side token storage, a retention policy, and a user-visible disconnect/delete control. Until then, pasted-message triage remains the honest supported path.
+
+### Resume parsing and identity boundary
+
+Real resume parsing is blocked until the participant approves file storage location, encryption, retention duration, deletion behavior, parser/provider, processing region, size/type limits, and whether raw files are retained after extraction. Parsing precedes the editable profile form: supported education, employment, internships, skills, projects, certifications, achievements, and other present evidence auto-fill their matching fields; absent or low-confidence values stay empty and are never inferred merely to complete the form. Each value retains extraction provenance and, where available, confidence/warning metadata until the user reviews it. Parsed name mismatch may show a warning and ask the user to confirm ownership; a matching name must not be called a verified identity. No extracted value becomes a reviewed profile fact until the user confirms or edits it. Resume data is never used for training without separate explicit consent and de-identification.
+
+### Decisions that must not be faked
+
+- No reliable binary `AI-generated` detector is available; use integrity UX and evidence-based assessment instead.
+- No hiring/readiness probability is claimed. Scores describe diagnostic rubric coverage and tracked progress only.
+- No web result becomes trusted merely because a model or search API returned it.
+- No Gmail/Calendar permission is inferred from basic Google sign-in.
+- No resume is parsed, stored, or sent to a provider before the resume-processing decision gate is approved.
+
+### Incremental rebuild sequence
+
+Each task below is one Mistral implementation turn. It updates this specification and both required roadmap sections, adds regression coverage, runs the full relevant verification, and stops. Later tasks cannot be used to bypass an earlier blocked prerequisite.
+
+#### Task 14 - Guided entry and reduced workspace navigation
+
+Create a server-owned versioned onboarding state, route first-time/incomplete users into a focused accessible setup shell, hide the full workspace navigation during setup, and reduce the permanent navigation to Workspace, Jobs, Calendar, Activity, and Profile. Preserve all existing routes and behavior behind secondary links during migration. No profile schema expansion, resume parsing, external call, or dashboard redesign yet.
+
+#### Task 15 - Profile setup and editable suggestions
+
+Build the multi-step profile form and persistence contract for education, fresher/experience status, employment, internships, skills, projects, certifications, achievements, role/goal, companies, work mode, current location, and up to five preferred locations. The form must accept future resume-extraction drafts with per-field provenance, render available extracted values as editable prefill, leave missing values empty/manual, and persist only the user's reviewed submission. Add local accessible suggestion catalogs with free-text escape hatches; do not call the internet or infer preparation focus. Include resume-skip, setup-resume, reviewed-field status, edit-with-cancel semantics, and the separate Delete career profile contract from Profile lifecycle.
+
+#### Task 16 - Resume ingestion and reviewed extraction
+
+Implemented under the participant-approved processing policy: PDF/DOCX only, at most 10 MB enforced while streaming, local server-side text extraction first (pypdf for PDF; stdlib ZIP/XML for DOCX under archive-safety caps), optional structured extraction only through the existing server-only private-H200 inference seam, no persistent raw resume (bounded temporary file deleted in a finally path), only the user-reviewed structured profile persisted, no training use, and career-profile/account deletion coverage. Implement secure upload, type/size validation, parsing into the Task 15 profile draft, auto-fill of every supported value actually present (including education, employment, internships, skills, projects, certifications, and achievements), explicit missing/uncertain states, review-before-save, ownership-warning language, raw-resume/extraction deletion through the Delete career profile flow, and failure recovery. Never label a name match as identity verification, invent a missing value, or use uploaded resumes for training by default. Implementation notes: the server-owned extraction draft (one unreviewed draft per user, 24 h expiry, superseded on replacement) stores only safe resume metadata, structured fields, and server-stamped per-field provenance/warnings — never raw bytes, raw text, or unrestricted provider output; the original filename is never used as a filesystem path and the stored metadata filename is sanitized; a process-local per-user rate limit bounds repeated parsing work. Processing-region disclosure and live-endpoint browser verification of the real H200 path remain required before that path is exercised against real resume text.
+
+#### Task 17 - Adaptive diagnostic experience
+
+Replace the fixed mock questionnaire with a two-mode typed 5-10-question flow: `career_discovery` after a reviewed profile when the user wants help choosing a goal, and `goal_diagnostic` when a target is already known. Add versioned question/rubric records, answer-dependent but bounded question selection, code/text answer modes, transparent dimension feedback, integrity affirmation, and a review/confirm step before a suggested career becomes the active goal. Discovery output ranks a small set of career paths/job-role families using profile and answer evidence; current-market claims require fresh verified supplied context and show source/freshness. Preserve accessibility and paste support; do not add an AI-authorship, aptitude-certainty or hiring-probability claim. Live generation is used only after the private endpoint passes manual validation for this schema.
+
+#### Task 18 - Career-map workspace
+
+Replace the generic dashboard grid with the responsive visual career map plus accessible outline, current stage, goal, evidence-linked gaps/actions, progress, recommendations, and one next action. The server derives map state from persisted profile, diagnostic, roadmap, and activity evidence. No decorative graph library or invented progress.
+
+#### Task 19 - Grounded learning and event recommendations
+
+Add an extensible reviewed-development-action contract and UI covering learning, practice, assessment, research, communication, event, competition, and other evidence-backed actions. Initial fixtures include exact course/video items, coding-platform problems or contests, a research paper, group-discussion/mock-interview practice, and goal-related events. Every item carries canonical provenance, a direct actionable link, action type, expected outcome, and gap-to-recommendation explanation, with language/difficulty/duration/mode/location filters when applicable. Add save/complete/attend/participate states without hard-coding the product to those initial types. Live discovery is blocked until its provider, budgets, provenance review, and terms are approved; fixtures remain explicitly mock.
+
+#### Task 20 - Unified activity and resume-update suggestions
+
+Turn Activity into a chronological history of diagnostic attempts, learning, event registrations/attendance, applications, and profile changes. Completed evidence may create a reviewable resume/profile update suggestion; nothing edits the user's record automatically.
+
+#### Task 21 - Contextual assistant and durable summaries
+
+First implement the responsive assistant rail/drawer over the existing bounded active-session context. Durable summaries are a second, blocked sub-step requiring an approved schema, retention duration, deletion controls, and context budget. The server assembles only the minimum relevant trusted context for each request.
+
+#### Task 22 - Verified job discovery and evidence-based matching
+
+Blocked until the approved source/provider strategy is named. It supplies both Task 17 career-discovery market context and fresh job candidates with provenance. Prefer official application pages and reviewed first-party/authoritative labor-market sources, then rank jobs against the confirmed goal, reviewed profile, assessment and tracked evidence. Show fit dimensions, gaps, freshness and official links; never invent demand claims/jobs or scrape a prohibited source.
+
+#### Task 23 - Calendar workspace and optional Google sync
+
+Build internal month/agenda/history views for events, learning plans, deadlines, and completions. Google Calendar sync and Gmail classification are separate blocked integrations requiring their own scopes, consent, token security, retention, disconnect, and revocation decisions.
+
+#### Task 24 - Consolidation and end-to-end product review
+
+After Tasks 14-23, remove duplicate navigation and obsolete flows only where replacements are proven. Run complete keyboard, responsive, authorization, privacy, error-state, and real-endpoint verification. Revisit mail/social features only after the participant supplies their next user story.
 
 ### Completion definition
 

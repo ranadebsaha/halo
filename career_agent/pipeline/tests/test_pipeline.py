@@ -102,6 +102,40 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual((len(train), len(evaluation)), (510, 90))
         self.assertEqual(train.count("resume_diagnostic") + evaluation.count("resume_diagnostic"), 270)
 
+    def test_stage1_2_plan_targets_measured_gaps_and_keeps_eval_held_out(self) -> None:
+        plan = plan_rows(360, 0.15, profile="stage1-2")
+        self.assertEqual((plan["train_rows"], plan["evaluation_rows"]), (306, 54))
+        self.assertEqual(
+            plan["task_allocation"],
+            {
+                "resume_diagnostic": 240,
+                "learning_event_roadmap": 80,
+                "calendar_event": 20,
+                "email_triage": 20,
+            },
+        )
+        train, evaluation = task_schedules(360, 0.15, profile="stage1-2")
+        self.assertEqual((len(train), len(evaluation)), (306, 54))
+        self.assertEqual(evaluation.count("resume_diagnostic"), 36)
+        self.assertEqual(evaluation.count("learning_event_roadmap"), 12)
+
+    def test_upload_validation_accepts_explicit_stage1_2_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "rl").mkdir()
+            files_and_counts = (
+                (root / "train.jsonl", 3),
+                (root / "eval.jsonl", 2),
+                (root / "rl" / "grpo_train.jsonl", 3),
+            )
+            for path, count in files_and_counts:
+                path.write_text(
+                    "".join(json.dumps({"example_id": f"row-{index}"}) + "\n" for index in range(count)),
+                    encoding="utf-8",
+                )
+            counts = validate_prepared_dataset(root, expected_train=3, expected_eval=2, expected_grpo=3)
+            self.assertEqual(counts["train_rows"], 3)
+
     def test_load_validation_manifest_accepts_its_own_artifact_shape(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "validation_manifest.json"

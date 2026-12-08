@@ -39,6 +39,16 @@ RESUME_TARGETED_TASKS = {
     "email_triage": 45,
     "selection_celebration": 30,
 }
+STAGE1_2_TARGETED_TASKS = {
+    "resume_diagnostic": 240,
+    "learning_event_roadmap": 80,
+    "calendar_event": 20,
+    "email_triage": 20,
+}
+TASK_PROFILES = {
+    "stage1-1": RESUME_TARGETED_TASKS,
+    "stage1-2": STAGE1_2_TARGETED_TASKS,
+}
 UNTRUSTED_AGGREGATOR_DOMAINS = {
     "clcoding.com",
     "coursejoiner.com",
@@ -161,23 +171,25 @@ def write_validation_manifest(run_dir: Path, source_path: Path, accepted: list[d
     return destination
 
 
-def plan_rows(total_rows: int, evaluation_fraction: float) -> dict[str, Any]:
+def plan_rows(total_rows: int, evaluation_fraction: float, profile: str = "stage1-1") -> dict[str, Any]:
     """Make the targeted next-batch plan explicit before any provider is called."""
 
-    if total_rows != sum(RESUME_TARGETED_TASKS.values()):
+    task_profile = TASK_PROFILES[profile]
+    if total_rows != sum(task_profile.values()):
         # The fixed distribution is scaled deterministically for caller-selected sizes.
-        weights = {name: count / sum(RESUME_TARGETED_TASKS.values()) for name, count in RESUME_TARGETED_TASKS.items()}
+        weights = {name: count / sum(task_profile.values()) for name, count in task_profile.items()}
         allocated = {name: int(total_rows * weight) for name, weight in weights.items()}
         for name in sorted(weights, key=weights.get, reverse=True)[: total_rows - sum(allocated.values())]:
             allocated[name] += 1
     else:
-        allocated = dict(RESUME_TARGETED_TASKS)
+        allocated = dict(task_profile)
     evaluation_rows = round(total_rows * evaluation_fraction)
     return {
         "total_rows": total_rows,
         "train_rows": total_rows - evaluation_rows,
         "evaluation_rows": evaluation_rows,
         "evaluation_fraction": evaluation_fraction,
+        "profile": profile,
         "task_allocation": allocated,
         "provider_order": DEFAULT_PROVIDER_ORDER,
         "reserved_providers": ["Mistral", "OpenAI"],
@@ -193,10 +205,12 @@ def plan_rows(total_rows: int, evaluation_fraction: float) -> dict[str, Any]:
     }
 
 
-def task_schedules(total_rows: int, evaluation_fraction: float) -> tuple[list[str], list[str]]:
+def task_schedules(
+    total_rows: int, evaluation_fraction: float, profile: str = "stage1-1"
+) -> tuple[list[str], list[str]]:
     """Deterministically split the targeted task mix into train and held-out eval."""
 
-    allocation = plan_rows(total_rows, evaluation_fraction)["task_allocation"]
+    allocation = plan_rows(total_rows, evaluation_fraction, profile)["task_allocation"]
     evaluation_rows = round(total_rows * evaluation_fraction)
     ideal = {task: count * evaluation_rows / total_rows for task, count in allocation.items()}
     eval_allocation = {task: int(value) for task, value in ideal.items()}
@@ -221,7 +235,7 @@ def load_validation_manifest(path: Path) -> list[dict[str, str]]:
 
 
 def generate(args: argparse.Namespace) -> Path:
-    """Generate a versioned 600-row batch; it never uploads or launches training."""
+    """Generate a versioned targeted batch; it never uploads or launches training."""
 
     accepted = load_validation_manifest(args.validated_sources)
     if len(accepted) < 25:
@@ -230,7 +244,7 @@ def generate(args: argparse.Namespace) -> Path:
     run_dir = args.run_dir or make_run_dir(output_root, "generate")
     if run_dir.exists():
         raise FileExistsError(f"Refusing to overwrite existing run directory: {run_dir}")
-    train_schedule, eval_schedule = task_schedules(args.new_rows, args.evaluation_fraction)
+    train_schedule, eval_schedule = task_schedules(args.new_rows, args.evaluation_fraction, args.profile)
     run_dir.mkdir(parents=True, exist_ok=False)
     train_plan, eval_plan = run_dir / "train_task_plan.json", run_dir / "eval_task_plan.json"
     train_plan.write_text(json.dumps(train_schedule, indent=2) + "\n", encoding="utf-8")
@@ -257,6 +271,7 @@ def generate(args: argparse.Namespace) -> Path:
         "validated_sources": str(args.validated_sources),
         "accepted_source_count": len(accepted),
         "new_rows": args.new_rows,
+        "profile": args.profile,
         "train_rows": len(train_schedule),
         "evaluation_rows": len(eval_schedule),
         "processed_root": str(processed_root),
@@ -334,13 +349,23 @@ def prepare_dataset(args: argparse.Namespace) -> Path:
     return destination
 
 
-def validate_prepared_dataset(dataset_root: Path) -> dict[str, int]:
+def validate_prepared_dataset(
+    dataset_root: Path,
+    expected_train: int = 960,
+    expected_eval: int = 160,
+    expected_grpo: int = 960,
+) -> dict[str, int]:
     counts = {
         "train_rows": len(read_jsonl(dataset_root / "train.jsonl")),
         "evaluation_rows": len(read_jsonl(dataset_root / "eval.jsonl")),
         "grpo_prompt_rows": len(read_jsonl(dataset_root / "rl" / "grpo_train.jsonl")),
     }
-    if counts != {"train_rows": 960, "evaluation_rows": 160, "grpo_prompt_rows": 960}:
+    expected = {
+        "train_rows": expected_train,
+        "evaluation_rows": expected_eval,
+        "grpo_prompt_rows": expected_grpo,
+    }
+    if counts != expected:
         raise ValueError(f"prepared dataset counts do not match the approved revision: {counts}")
     return counts
 
@@ -350,7 +375,12 @@ def upload_dataset(args: argparse.Namespace) -> Path:
 
     if not args.confirm_private_upload:
         raise ValueError("private upload requires --confirm-private-upload")
-    counts = validate_prepared_dataset(args.dataset_root)
+    counts = validate_prepared_dataset(
+        args.dataset_root,
+        expected_train=args.expected_train,
+        expected_eval=args.expected_eval,
+        expected_grpo=args.expected_grpo,
+    )
     load_dotenv(ROOT.parent / ".env")
     token = os.getenv("HF_TOKEN")
     if not token:
@@ -392,14 +422,14 @@ def upload_dataset(args: argparse.Namespace) -> Path:
     return destination
 
 
-def write_all_dry_run(run_dir: Path, total_rows: int, evaluation_fraction: float) -> Path:
+def write_all_dry_run(run_dir: Path, total_rows: int, evaluation_fraction: float, profile: str) -> Path:
     run_dir.mkdir(parents=True, exist_ok=False)
     payload = {
         "schema_version": 1,
         "stage": "all",
         "created_at": datetime.now(UTC).isoformat(),
         "mode": "dry-run",
-        "plan": plan_rows(total_rows, evaluation_fraction),
+        "plan": plan_rows(total_rows, evaluation_fraction, profile),
         "stages": ["collect", "validate-sources", "generate", "validate-dataset", "prepare-sft", "evaluate", "prepare-grpo"],
         "notes": [
             "This is a plan only: no credential is read and no provider, upload, or job is called.",
@@ -452,12 +482,14 @@ def parse_args() -> argparse.Namespace:
     all_stages.add_argument("--dry-run", action="store_true", help="Required: produces a plan without reading credentials or calling providers.")
     all_stages.add_argument("--new-rows", type=int, default=600)
     all_stages.add_argument("--evaluation-fraction", type=float, default=0.15)
+    all_stages.add_argument("--profile", choices=sorted(TASK_PROFILES), default="stage1-1")
     all_stages.add_argument("--run-dir", type=Path, help="New directory for this plan; it must not already exist.")
     all_stages.add_argument("--output-root", type=Path, help="Defaults to career_agent/.pipeline_runs (Git-ignored).")
     generation = subparsers.add_parser("generate", help="Generate and contamination-check a new targeted batch; no upload or training.")
     generation.add_argument("--validated-sources", type=Path, required=True)
     generation.add_argument("--new-rows", type=int, default=600)
     generation.add_argument("--evaluation-fraction", type=float, default=0.15)
+    generation.add_argument("--profile", choices=sorted(TASK_PROFILES), default="stage1-1")
     generation.add_argument("--raw-root", type=Path, default=ROOT / "data" / "raw")
     generation.add_argument("--concurrency", type=int, default=4)
     generation.add_argument("--include-reserved-providers", action="store_true")
@@ -473,6 +505,9 @@ def parse_args() -> argparse.Namespace:
     upload.add_argument("--repo-id", default="ranadebsaha/career-opportunity-agent-data")
     upload.add_argument("--revision", required=True)
     upload.add_argument("--confirm-private-upload", action="store_true")
+    upload.add_argument("--expected-train", type=int, default=960)
+    upload.add_argument("--expected-eval", type=int, default=160)
+    upload.add_argument("--expected-grpo", type=int, default=960)
     upload.add_argument("--run-dir", type=Path)
     upload.add_argument("--output-root", type=Path)
     args = parser.parse_args()
@@ -503,7 +538,7 @@ def main() -> None:
         run_dir = args.run_dir or make_run_dir(output_root, "all")
         if run_dir.exists():
             raise FileExistsError(f"Refusing to overwrite existing run directory: {run_dir}")
-        manifest = write_all_dry_run(run_dir, args.new_rows, args.evaluation_fraction)
+        manifest = write_all_dry_run(run_dir, args.new_rows, args.evaluation_fraction, args.profile)
     elif args.stage == "generate":
         manifest = generate(args)
     elif args.stage == "prepare-dataset":

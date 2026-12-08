@@ -56,7 +56,10 @@ rewards:
     - b9fa1e3d-4a97-4aaa-82fb-d7441e81d0b0
     region: us
     view: final
-    max_concurrency: 2
+    # Keep reward traffic below the rate-limit failures observed in the
+    # Stage 1.1 smoke run; throughput is secondary to valid reward coverage.
+    max_concurrency: 1
+    max_retries: 8
     on_error: invalid
   - source: whitecircle
     name: career_quality
@@ -68,7 +71,8 @@ rewards:
     - 1ada4d1e-4871-4557-9f92-b69814dd4046
     region: us
     view: final
-    max_concurrency: 2
+    max_concurrency: 1
+    max_retries: 8
     on_error: invalid
 
 # --- GRPO objective ---
@@ -88,8 +92,8 @@ learning_rate: 1.0e-06
 lr_scheduler_type: constant
 max_prompt_length: 4096
 max_completion_length: 1024
-gradient_checkpointing: true
-gradient_checkpointing_kwargs:
+activation_checkpointing: true
+activation_checkpointing_kwargs:
   use_reentrant: true
 # WhiteCircle scoring reads the normalized conversation/answer columns after
 # TRL builds each rollout; do not let the Trainer prune them.
@@ -117,6 +121,10 @@ use_vllm: true
 vllm_mode: server
 vllm_server_host: 127.0.0.1
 vllm_server_port: 8000
+# The 11-shard Stage 1.1 export takes about 18 minutes to load from the HF
+# bucket's FUSE mount. Keep the trainer preflight alive if both jobs start
+# together; the launcher should still prefer waiting for server readiness.
+vllm_server_timeout: 1200
 # Keep the NCCL rendezvous outside Linux's usual ephemeral port range (32768-60999).
 vllm_group_port: 62016
 
