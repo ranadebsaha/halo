@@ -46,4 +46,23 @@ describe("GuidancePage chat", () => {
     render(<GuidancePage />);
     expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
   });
+
+  it("shows the backend error detail in an alert and keeps the conversation empty on failure", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 502,
+        json: () => Promise.resolve({ detail: "Mock mode is disabled and the private endpoint is not configured" }),
+      })
+    );
+    render(<GuidancePage />);
+    fireEvent.change(screen.getByLabelText("Source context"), { target: { value: "JD requires DSA." } });
+    fireEvent.change(screen.getByLabelText("Your request"), { target: { value: "How do I prepare?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("private endpoint is not configured");
+    expect(screen.getByText("No messages yet.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+  });
 });

@@ -47,6 +47,43 @@ describe("Field", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Enter a request.");
     expect(screen.getByLabelText("Your request")).toHaveClass("focus:border-teal-600");
   });
+
+  it("associates the visible label with the control even without aria-label", () => {
+    render(
+      <Field label="Target role" hint="Pick one.">
+        <input className={CONTROL_CLASSES} />
+      </Field>
+    );
+    const control = screen.getByLabelText("Target role");
+    expect(screen.getByText("Target role")).toHaveProperty("htmlFor", control.id);
+    const describedBy = control.getAttribute("aria-describedby") as string;
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy)).toHaveTextContent("Pick one.");
+    expect(control).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("marks the control invalid and points aria-describedby at the error message", () => {
+    render(
+      <Field label="Source URL" error="Enter a full HTTPS URL.">
+        <input className={CONTROL_CLASSES} />
+      </Field>
+    );
+    const control = screen.getByLabelText("Source URL");
+    expect(control).toHaveAttribute("aria-invalid", "true");
+    const errorEl = document.getElementById(control.getAttribute("aria-describedby") as string);
+    expect(errorEl).toHaveTextContent("Enter a full HTTPS URL.");
+    expect(errorEl).toHaveAttribute("role", "alert");
+  });
+
+  it("keeps an explicit control id when the child sets one", () => {
+    render(
+      <Field label="Source context">
+        <textarea id="source-context" aria-label="Source context" className={CONTROL_CLASSES} />
+      </Field>
+    );
+    expect(screen.getByLabelText("Source context")).toHaveAttribute("id", "source-context");
+    expect(screen.getByText("Source context")).toHaveProperty("htmlFor", "source-context");
+  });
 });
 
 describe("StatusChip", () => {

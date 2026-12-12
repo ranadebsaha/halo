@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+
+from .resume_schemas import ExtractedLink, ResumeExtractionPayload
 from .schemas import (
     ACTIONABLE_STATUSES,
     ChatResponse,
@@ -10,6 +13,8 @@ from .schemas import (
     MailTriageResponse,
     PostsDraftResponse,
     ResumeDiagnoseResponse,
+    RoadmapSuggestion,
+    RoadmapSuggestResponse,
     SkillGap,
     Task,
 )
@@ -129,3 +134,61 @@ def mock_mail_triage(message: str, mock: bool) -> MailTriageResponse:
 
 def mock_posts(mock: bool) -> PostsDraftResponse:
     return MOCK_POSTS.model_copy(update={"mock": mock})
+
+
+MOCK_ROADMAP_SUGGESTIONS = RoadmapSuggestResponse(
+    suggestions=[
+        RoadmapSuggestion(
+            title="Mock suggestion: work through the supplied playlist videos in index order.",
+            source_url="",
+        ),
+        RoadmapSuggestion(
+            title="Mock suggestion: complete the supplied NPTEL module material named in the source context.",
+            source_url="",
+        ),
+    ],
+    mock=True,
+)
+
+
+def mock_roadmap_suggest(mock: bool) -> RoadmapSuggestResponse:
+    return MOCK_ROADMAP_SUGGESTIONS.model_copy(update={"mock": mock})
+
+
+_URL_LINE_RE = re.compile(r"https://[^\s\"'<>)\]]+", re.IGNORECASE)
+
+
+def mock_resume_extraction(resume_text: str) -> ResumeExtractionPayload:
+    """Deterministic local mock extraction (mock mode only; never contacts a
+    provider). Only evidence literally present in the text is mapped; anything
+    absent stays empty. The response is always marked mock."""
+    lines = [line.strip() for line in resume_text.splitlines() if line.strip()]
+    full_name = lines[0][:200] if lines else None
+    location = None
+    skills: list[str] = []
+    links: list[ExtractedLink] = []
+    experience_level = None
+    for line in lines[1:]:
+        low = line.lower()
+        if low.startswith(("location", "based in", "address")):
+            location = line.split(":", 1)[1].strip()[:200] if ":" in line else line[:200]
+        elif low.startswith("skills") and ":" in line:
+            skills = [s.strip() for s in line.split(":", 1)[1].split(",") if s.strip()][:50]
+        if "fresher" in low or "final year" in low or "final-year" in low:
+            experience_level = "fresher"
+    for match in _URL_LINE_RE.finditer(resume_text):
+        url = match.group(0).rstrip(".,;:")
+        host = url.split("/")[2].lower() if url.count("/") >= 3 else ""
+        if "github.com" in host:
+            links.append(ExtractedLink(label="GitHub", url=url))
+        elif "linkedin.com" in host:
+            links.append(ExtractedLink(label="LinkedIn", url=url))
+        elif links or "portfolio" in host:
+            links.append(ExtractedLink(label="Portfolio", url=url))
+    return ResumeExtractionPayload(
+        full_name=full_name,
+        location=location or None,
+        experience_level=experience_level,
+        links=links[:10],
+        skills=skills,
+    )

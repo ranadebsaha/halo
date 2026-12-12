@@ -109,3 +109,30 @@ export interface PostsDraftResponse {
   x: string;
   mock: boolean;
 }
+
+export interface RoadmapSuggestion {
+  title: string;
+  source_url: string;
+}
+
+export interface RoadmapSuggestRequest {
+  goal: string;
+  target_role?: string;
+  source_context: string;
+}
+
+export interface RoadmapSuggestResponse {
+  suggestions: RoadmapSuggestion[];
+  mock: boolean;
+}
+
+// Server-owned onboarding state (Task 14). The browser only reads this through
+// the authenticated API and routes on it; it never decides completion locally.
+export interface OnboardingState {
+  version: number;
+  step: string;
+  status: "in_progress" | "completed";
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}

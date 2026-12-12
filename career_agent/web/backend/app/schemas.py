@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
+
+NonEmptyStr = Annotated[str, Field(min_length=1)]
 
 
 class Task(str, Enum):
@@ -126,4 +128,49 @@ class PostsDraftRequest(BaseModel):
 class PostsDraftResponse(BaseModel):
     linkedin: str = Field(min_length=1)
     x: str = Field(min_length=1)
+    mock: bool
+
+
+# Typed payloads the live model must emit for each structured workflow. The
+# routers validate model output against these before responding; the matching
+# response models add the honest mock/live flag.
+
+
+class ResumeDiagnosePayload(BaseModel):
+    questions: list[NonEmptyStr] = Field(min_length=3, max_length=4)
+
+
+class JobMatchPayload(BaseModel):
+    gaps: list[SkillGap] = Field(min_length=1)
+    resources: list[NonEmptyStr] = Field(min_length=1)
+
+
+class MailTriagePayload(BaseModel):
+    status: MailStatus
+    evidence: list[NonEmptyStr] = Field(min_length=1)
+    checklist_48h: list[NonEmptyStr] | None = None
+
+
+class PostsDraftPayload(BaseModel):
+    linkedin: NonEmptyStr
+    x: NonEmptyStr
+
+
+class RoadmapSuggestion(BaseModel):
+    title: NonEmptyStr
+    source_url: str = ""
+
+
+class RoadmapSuggestPayload(BaseModel):
+    suggestions: list[RoadmapSuggestion] = Field(min_length=1, max_length=6)
+
+
+class RoadmapSuggestRequest(BaseModel):
+    goal: NonEmptyStr
+    target_role: str = ""
+    source_context: NonEmptyStr
+
+
+class RoadmapSuggestResponse(BaseModel):
+    suggestions: list[RoadmapSuggestion]
     mock: bool

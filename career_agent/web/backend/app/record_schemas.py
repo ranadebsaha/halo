@@ -31,6 +31,23 @@ class OnboardingUpdate(StrictModel):
     answers: dict[str, str]
 
 
+class OnboardingAdvance(StrictModel):
+    """Advance request for the server-owned onboarding state. Strict: a body
+    `user_id` or any unknown field is a 422, and `step` must be one of the
+    current onboarding version's steps (pinned to ONBOARDING_STEPS by test)."""
+
+    # Pinned to ONBOARDING_STEPS by tests/test_onboarding_state.py.
+    step: Literal["resume", "details", "experience", "skills", "goal", "review"]
+
+
+class OnboardingBack(StrictModel):
+    """Explicit back transition; the server only allows it to an earlier step
+    while onboarding is in progress."""
+
+    # Pinned to ONBOARDING_STEPS by tests/test_onboarding_state.py.
+    step: Literal["resume", "details", "experience", "skills", "goal", "review"]
+
+
 class ResumeMetadataCreate(StrictModel):
     # Metadata only — raw resume content/files are never accepted or stored;
     # extra="forbid" rejects any "content"/"text" field outright (422).
@@ -147,6 +164,13 @@ class MailTriageRecordCreate(StrictModel):
 class SocialDraftCreate(StrictModel):
     platform: Literal["linkedin", "x"]
     content: str = Field(min_length=1, max_length=5000)
+
+
+class CareerProfileDelete(StrictModel):
+    """Delete career profile requires the exact typed confirmation. A body
+    `user_id` or any unknown field is a 422 via extra="forbid"."""
+
+    confirmation: Literal["DELETE MY CAREER PROFILE"]
 
 
 class MockSignIn(StrictModel):

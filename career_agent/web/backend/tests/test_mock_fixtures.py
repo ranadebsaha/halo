@@ -5,6 +5,7 @@ from app.schemas import (
     MailTriageResponse,
     PostsDraftResponse,
     ResumeDiagnoseResponse,
+    RoadmapSuggestResponse,
     Task,
 )
 
@@ -47,3 +48,10 @@ def test_mock_posts_are_distinct():
 def test_mock_chat_reply_exists_for_every_task():
     for task in Task:
         assert mock_data.mock_chat_reply(task)
+
+
+def test_mock_roadmap_suggest_satisfies_schema():
+    response = mock_data.mock_roadmap_suggest(mock=True)
+    assert isinstance(response, RoadmapSuggestResponse)
+    assert response.suggestions
+    assert all(s.title for s in response.suggestions)

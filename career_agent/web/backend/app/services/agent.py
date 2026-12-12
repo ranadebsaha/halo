@@ -11,6 +11,18 @@ SYSTEM_PROMPT = (
     "selection, admission, salary, visas, or interview outcomes."
 )
 
+STRUCTURED_OUTPUT_NOTE = (
+    "Respond with exactly one JSON object and nothing else — no markdown fences, no prose."
+)
+
+RESUME_EXTRACTION_SYSTEM = (
+    "You are a resume-extraction service. Extract only facts explicitly present in the supplied "
+    "resume text into the requested JSON schema. Never invent or infer a missing value — leave it "
+    "empty. Preserve exact names, dates, organizations, titles, technologies, and URLs. Put a short "
+    "note on any field whose evidence is ambiguous. Every URL must be an https:// URL copied from "
+    "the text. Do not include the raw resume text in your reply."
+)
+
 TASK_INSTRUCTIONS: dict[Task, str] = {
     Task.GUIDANCE: "Give practical, evidence-grounded career guidance.",
     Task.RESUME: (

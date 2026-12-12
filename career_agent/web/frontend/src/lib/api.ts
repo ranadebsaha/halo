@@ -12,7 +12,11 @@ import type {
   PostsDraftResponse,
   ResumeDiagnoseRequest,
   ResumeDiagnoseResponse,
+  RoadmapSuggestRequest,
+  RoadmapSuggestResponse,
+  OnboardingState,
 } from "./types";
+import type { ProfileDraft, ResumeExtraction, ReviewedProfile } from "./profile";
 
 // One consistent local host pair: frontend http://localhost:3000, backend
 // http://localhost:8000 (same-site, so the HttpOnly mock cookie works reliably).
@@ -424,6 +428,132 @@ export function getOnboarding(): Promise<OnboardingRecord> {
   return get("/api/records/onboarding");
 }
 
+// Task 14: server-owned versioned onboarding state. Read to route the guided
+// entry; advanced only through the server-validated transition endpoint.
+export function getOnboardingState(): Promise<OnboardingState> {
+  return get<OnboardingState>("/api/onboarding/state");
+}
+
+export function advanceOnboardingState(body: { step: string }): Promise<OnboardingState> {
+  return post<typeof body, OnboardingState>("/api/onboarding/advance", body);
+}
+
+export function backOnboardingState(body: { step: string }): Promise<OnboardingState> {
+  return post<typeof body, OnboardingState>("/api/onboarding/back", body);
+}
+
+// Task 15: reviewed profile + typed draft autosave + final atomic submit.
+export function getReviewedProfile(): Promise<ReviewedProfile> {
+  return get<ReviewedProfile>("/api/profile");
+}
+
+export function getProfileDraft(): Promise<{ draft: ProfileDraft | null; updated_at: string | null }> {
+  return get("/api/profile/draft");
+}
+
+export function saveProfileDraft(draft: ProfileDraft): Promise<{ draft: ProfileDraft | null; updated_at: string | null }> {
+  return put<typeof draft, { draft: ProfileDraft | null; updated_at: string | null }>("/api/profile/draft", draft);
+}
+
+export function submitProfile(draft: ProfileDraft): Promise<ReviewedProfile> {
+  return post<typeof draft, ReviewedProfile>("/api/profile/submit", draft);
+}
+
+// Task 16: secure resume ingestion. The file bytes go only to the authenticated
+// multipart upload endpoint; the response is the server-owned extraction draft
+// (never raw text). `code` carries the stable machine-readable rejection reason.
+
+export class ApiError extends Error {
+  code?: string;
+  status?: number;
+}
+
+export async function uploadResume(file: File): Promise<ResumeExtraction> {
+  const form = new FormData();
+  form.append("file", file);
+  const response = await fetch(`${API_BASE}/api/resume/upload`, {
+    method: "POST",
+    credentials: "include",
+    body: form,
+  });
+  if (!response.ok) {
+    let detail = `Upload failed with status ${response.status}`;
+    let code: string | undefined;
+    try {
+      const body = await response.json();
+      if (typeof body?.detail === "string") detail = body.detail;
+      if (typeof body?.code === "string") code = body.code;
+    } catch {
+      // keep the status-based message
+    }
+    const error = new ApiError(detail);
+    error.code = code;
+    error.status = response.status;
+    throw error;
+  }
+  return (await response.json()) as ResumeExtraction;
+}
+
+export function getResumeExtraction(): Promise<ResumeExtraction> {
+  return get<ResumeExtraction>("/api/resume/extraction");
+}
+
+export function deleteResumeExtraction(): Promise<{ removed: Record<string, number> }> {
+  return fetch(`${API_BASE}/api/resume/extraction`, { method: "DELETE", credentials: "include" }).then(async (r) => {
+    if (!r.ok) {
+      let detail = `Request failed with status ${r.status}`;
+      try {
+        const parsed = await r.json();
+        if (typeof parsed?.detail === "string") detail = parsed.detail;
+      } catch {
+        // keep the status-based message
+      }
+      throw new Error(detail);
+    }
+    return (await r.json()) as { removed: Record<string, number> };
+  });
+}
+
+// Delete career profile (separate from Delete account): exact typed confirmation
+// sent as a DELETE body. The backend enforces the confirmation server-side (422).
+export function deleteCareerProfile(confirmation: string): Promise<{ deleted: Record<string, number> }> {
+  return fetch(`${API_BASE}/api/profile/career`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ confirmation }),
+  }).then(async (r) => {
+    if (!r.ok) {
+      let detail = `Request failed with status ${r.status}`;
+      try {
+        const parsed = await r.json();
+        if (typeof parsed?.detail === "string") detail = parsed.detail;
+      } catch {
+        // keep the status-based message
+      }
+      throw new Error(detail);
+    }
+    return (await r.json()) as { deleted: Record<string, number> };
+  });
+}
+
+// Delete account: the separate full-erasure action (DELETE /api/records/me).
+export function deleteAccount(): Promise<{ deleted: Record<string, number> }> {
+  return fetch(`${API_BASE}/api/records/me`, { method: "DELETE", credentials: "include" }).then(async (r) => {
+    if (!r.ok) {
+      let detail = `Request failed with status ${r.status}`;
+      try {
+        const parsed = await r.json();
+        if (typeof parsed?.detail === "string") detail = parsed.detail;
+      } catch {
+        // keep the status-based message
+      }
+      throw new Error(detail);
+    }
+    return (await r.json()) as { deleted: Record<string, number> };
+  });
+}
+
 export interface DiagnosticAttempt {
   id: number;
   role: string;
@@ -440,6 +570,64 @@ export function saveDiagnosticAttempt(body: {
   answers: Record<string, string>;
 }): Promise<DiagnosticAttempt> {
   return post<typeof body, DiagnosticAttempt>("/api/records/diagnostic-attempts", body);
+}
+
+// Task 17: adaptive two-mode diagnostic (server-owned versioned question bank,
+// bounded answer-dependent selection, integrity affirmation, confirm-goal).
+
+import type {
+  DiagnosticMode,
+  DiagnosticSessionDetail,
+  DiagnosticSessionSummary,
+  MarketContextInput,
+} from "./diagnostic";
+
+export function startDiagnosticSession(body: {
+  mode: DiagnosticMode;
+  target_role?: string;
+  market_context?: MarketContextInput;
+}): Promise<DiagnosticSessionDetail> {
+  return post<typeof body, DiagnosticSessionDetail>("/api/diagnostic/sessions", body);
+}
+
+export function listDiagnosticSessions(): Promise<DiagnosticSessionSummary[]> {
+  return get<DiagnosticSessionSummary[]>("/api/diagnostic/sessions");
+}
+
+export function getDiagnosticSession(id: number): Promise<DiagnosticSessionDetail> {
+  return get<DiagnosticSessionDetail>(`/api/diagnostic/sessions/${id}`);
+}
+
+export function submitDiagnosticAnswer(
+  id: number,
+  body: { question_id: string; answer: string }
+): Promise<DiagnosticSessionDetail> {
+  return post<typeof body, DiagnosticSessionDetail>(`/api/diagnostic/sessions/${id}/answers`, body);
+}
+
+export function completeDiagnosticSession(id: number): Promise<DiagnosticSessionDetail> {
+  return post<{ integrity_affirmed: true }, DiagnosticSessionDetail>(`/api/diagnostic/sessions/${id}/complete`, {
+    integrity_affirmed: true,
+  });
+}
+
+export function confirmDiagnosticGoal(id: number, path: string): Promise<DiagnosticSessionDetail> {
+  return post<{ path: string; confirmed: true }, DiagnosticSessionDetail>(`/api/diagnostic/sessions/${id}/confirm-goal`, {
+    path,
+    confirmed: true,
+  });
+}
+
+export function deleteDiagnosticSession(id: number): Promise<void> {
+  return del(`/api/diagnostic/sessions/${id}`);
+}
+
+// Task 18: server-derived career map (pure read of persisted user-scoped data).
+
+import type { CareerMap } from "./careerMap";
+
+export function getCareerMap(): Promise<CareerMap> {
+  return get<CareerMap>("/api/career-map");
 }
 
 export function chat(request: ChatRequest): Promise<ChatResponse> {
@@ -466,6 +654,57 @@ export function draftPosts(request: PostsDraftRequest): Promise<PostsDraftRespon
   return post<PostsDraftRequest, PostsDraftResponse>("/api/posts/draft", request);
 }
 
+// Task 12: live roadmap suggestions (typed, source-grounded server-side).
+
+export function suggestRoadmap(request: RoadmapSuggestRequest): Promise<RoadmapSuggestResponse> {
+  return post<RoadmapSuggestRequest, RoadmapSuggestResponse>("/api/roadmap/suggest", request);
+}
+
 export function icsDownloadUrl(icsUrl: string): string {
   return `${API_BASE}${icsUrl}`;
+}
+
+// Task 19: reviewed development actions (local fixture catalog + the user's own
+// engagement records). Filters are sent as query parameters; the server rejects
+// a value the catalog does not hold instead of returning an empty list.
+
+import type {
+  DevelopmentActionCatalog,
+  DevelopmentActionItem,
+  DevelopmentActionFilters,
+  EngagedAction,
+} from "./developmentActions";
+
+export type DevelopmentActionQuery = Partial<Omit<DevelopmentActionFilters, "action_type">> & {
+  action_type?: string;
+};
+
+export function listDevelopmentActions(
+  filters: DevelopmentActionQuery = {}
+): Promise<DevelopmentActionCatalog> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value === null || value === undefined || value === "") continue;
+    params.set(key, String(value));
+  }
+  const query = params.toString();
+  return get<DevelopmentActionCatalog>(`/api/development/actions${query ? `?${query}` : ""}`);
+}
+
+export function listEngagedActions(): Promise<{ actions: EngagedAction[]; mock: boolean }> {
+  return get<{ actions: EngagedAction[]; mock: boolean }>("/api/development/actions/engaged");
+}
+
+export function saveActionEngagement(
+  actionId: string,
+  body: { state: string; note?: string }
+): Promise<DevelopmentActionItem> {
+  return put<{ state: string; note?: string }, DevelopmentActionItem>(
+    `/api/development/actions/${actionId}/engagement`,
+    body
+  );
+}
+
+export function clearActionEngagement(actionId: string): Promise<void> {
+  return del(`/api/development/actions/${actionId}/engagement`);
 }

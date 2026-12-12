@@ -1,206 +1,286 @@
 "use client";
 
-import { useState } from "react";
-import { FileText } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 
-import SectionShell from "@/components/SectionShell";
+import { useEffect, useRef, useState } from "react";
+
+import { ArrowLeft, ArrowRight, Send } from "lucide-react";
+
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
-import Field, { CONTROL_CLASSES } from "@/components/ui/Field";
-import StatusChip from "@/components/ui/StatusChip";
-import { saveOnboarding, saveProfile, saveResumeMetadata } from "@/lib/api";
+import DetailsStep from "@/components/setup/DetailsStep";
+import ExperienceStep from "@/components/setup/ExperienceStep";
+import GoalStep from "@/components/setup/GoalStep";
+import ResumeStep from "@/components/setup/ResumeStep";
+import ReviewStep from "@/components/setup/ReviewStep";
+import SkillsStep from "@/components/setup/SkillsStep";
+import {
+  advanceOnboardingState,
+  backOnboardingState,
+  getAuthMe,
+  getOnboardingState,
+  getProfileDraft,
+  getResumeExtraction,
+  getReviewedProfile,
+  saveProfileDraft,
+  submitProfile,
+  type ResumeMetadataRecord,
+} from "@/lib/api";
+import { ONBOARDING_STEPS, SETUP_STEP_LABELS, stepIndex, type OnboardingStep } from "@/lib/onboarding";
+import {
+  applyExtraction,
+  draftFromReviewed,
+  emptyDraft,
+  emptyMarks,
+  type FieldMarks,
+  type ProfileDraft,
+  type ResumeExtraction,
+} from "@/lib/profile";
+import type { OnboardingState } from "@/lib/types";
 
-const MAX_BYTES = 50 * 1024 * 1024;
-const ACCEPTED_EXTS = [".pdf", ".docx"];
-const ACCEPTED_MIMES = ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"];
-const ACCEPT_ATTR = ".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+type SaveState = "idle" | "saving" | "saved" | "error";
 
-// Client-side validation only. The file bytes never leave the browser.
-function validateResumeFile(file: File): string | null {
-  const name = file.name.toLowerCase();
-  const extOk = ACCEPTED_EXTS.some((ext) => name.endsWith(ext));
-  const mimeOk = file.type === "" || ACCEPTED_MIMES.includes(file.type);
-  if (!extOk || !mimeOk) return "Unsupported file type. Accepted types: PDF (.pdf) and DOCX (.docx).";
-  if (file.size === 0) return "The selected file is empty.";
-  if (file.size > MAX_BYTES) return "The file is larger than the 50 MB limit.";
-  return null;
-}
-
-// Deterministic local mock extraction — NOT real AI/PDF/DOCX parsing.
-function mockExtract(fileName: string) {
-  const base = fileName.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
-  return {
-    headline: `Mock-extracted headline from "${base}"`,
-    location: "Mock-extracted location",
-    goal: "",
-    skills: "Mock-extracted skills (edit before saving)",
-  };
-}
-
+// Task 15: resume-first, resumable, multi-step profile setup. The step shown is
+// the server-recorded one (resume after refresh); the draft autosaves through
+// the authenticated API; only the final review submit persists the reviewed
+// profile and completes the server-owned onboarding version.
 export default function OnboardingPage() {
-  const [fileError, setFileError] = useState<string | null>(null);
-  const [metaSaved, setMetaSaved] = useState(false);
-  const [metaBusy, setMetaBusy] = useState(false);
-  const [headline, setHeadline] = useState("");
-  const [location, setLocation] = useState("");
-  const [goal, setGoal] = useState("");
-  const [skills, setSkills] = useState("");
-  const [profileSaved, setProfileSaved] = useState(false);
-  const [profileBusy, setProfileBusy] = useState(false);
-  const [answers, setAnswers] = useState({ role: "", mode: "", focus: "" });
-  const [answersSaved, setAnswersSaved] = useState(false);
-  const [answersBusy, setAnswersBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [state, setState] = useState<OnboardingState | null>(null);
+  const [draft, setDraft] = useState<ProfileDraft>(emptyDraft());
+  const [resume, setResume] = useState<ResumeMetadataRecord | null>(null);
+  const [extraction, setExtraction] = useState<ResumeExtraction | null>(null);
+  const [marks, setMarks] = useState<FieldMarks>(emptyMarks());
+  const [accountName, setAccountName] = useState("");
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [navBusy, setNavBusy] = useState(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
-  async function onFileChange(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    setError(null);
-    const validationError = validateResumeFile(file);
-    setFileError(validationError);
-    if (validationError) return;
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [onboardingState, draftResult, reviewed, me] = await Promise.all([
+          getOnboardingState(),
+          getProfileDraft(),
+          getReviewedProfile(),
+          getAuthMe(),
+        ]);
+        let savedExtraction: ResumeExtraction | null = null;
+        try {
+          savedExtraction = await getResumeExtraction();
+        } catch {
+          savedExtraction = null; // 404: no current draft
+        }
+        if (cancelled) return;
+        setState(onboardingState);
+        setAccountName(me.name);
+        setExtraction(savedExtraction);
+        let initial = draftResult.draft ?? draftFromReviewed(reviewed) ?? emptyDraft();
+        let initialMarks = emptyMarks();
+        // A fresh setup with a current extraction prefills from the resume;
+        // an existing draft (or reviewed profile) is never overwritten.
+        if (draftResult.draft === null && savedExtraction) {
+          const merged = applyExtraction(initial, savedExtraction);
+          initial = merged.draft;
+          initialMarks = merged.marks;
+        }
+        setDraft(initial);
+        setMarks(initialMarks);
+        setResume(reviewed.resume);
+        setLoading(false);
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : "Could not load your setup.");
+          setLoading(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-    setMetaBusy(true);
+  function onExtracted(result: ResumeExtraction) {
+    const merged = applyExtraction(draftRef.current, result);
+    setDraft(merged.draft);
+    setMarks(merged.marks);
+    setExtraction(result);
+    setResume({
+      id: 0,
+      file_name: result.resume.file_name,
+      file_type: result.resume.file_type,
+      size_bytes: result.resume.size_bytes,
+      extraction_status: result.resume.extraction_status,
+      created_at: result.created_at,
+    });
+  }
+
+  function onResumeRemoved() {
+    setExtraction(null);
+    setMarks(emptyMarks());
+    setResume(null);
+  }
+
+  // Autosave the draft (debounced) through the authenticated API.
+  useEffect(() => {
+    if (loading || !state) return;
+    setSaveState("saving");
+    const handle = setTimeout(() => {
+      saveProfileDraft(draftRef.current)
+        .then(() => setSaveState("saved"))
+        .catch(() => setSaveState("error"));
+    }, 800);
+    return () => clearTimeout(handle);
+  }, [draft, loading, state]);
+
+  const step: OnboardingStep = state ? (ONBOARDING_STEPS.includes(state.step as OnboardingStep) ? (state.step as OnboardingStep) : ONBOARDING_STEPS[0]) : ONBOARDING_STEPS[0];
+  const index = stepIndex(step);
+  const isLast = index === ONBOARDING_STEPS.length - 1;
+
+  async function goBack() {
+    if (index === 0 || navBusy) return;
+    setNavBusy(true);
+    setActionError(null);
+    const target = ONBOARDING_STEPS[index - 1];
     try {
-      await saveResumeMetadata({
-        file_name: file.name,
-        file_type: file.type || (file.name.toLowerCase().endsWith(".docx") ? ACCEPTED_MIMES[1] : ACCEPTED_MIMES[0]),
-        size_bytes: file.size,
-        extraction_status: "mock-extracted",
-      });
-      const extracted = mockExtract(file.name);
-      setHeadline(extracted.headline);
-      setLocation(extracted.location);
-      setGoal(extracted.goal);
-      setSkills(extracted.skills);
-      setMetaSaved(true);
-      setProfileSaved(false);
+      const next = await backOnboardingState({ step: target });
+      setState(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save resume metadata");
+      setActionError(err instanceof Error ? err.message : "Could not go back.");
     } finally {
-      setMetaBusy(false);
+      setNavBusy(false);
     }
   }
 
-  async function onSaveProfile(event: React.FormEvent) {
-    event.preventDefault();
-    setError(null);
-    setProfileBusy(true);
+  async function goForward() {
+    if (navBusy) return;
+    setNavBusy(true);
+    setActionError(null);
     try {
-      await saveProfile({ headline, location, goal });
-      setProfileSaved(true);
+      const next = await advanceOnboardingState({ step });
+      setState(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save profile");
+      setActionError(err instanceof Error ? err.message : "Could not continue.");
     } finally {
-      setProfileBusy(false);
+      setNavBusy(false);
     }
   }
 
-  async function onSaveAnswers(event: React.FormEvent) {
-    event.preventDefault();
-    setError(null);
-    setAnswersBusy(true);
-    try {
-      await saveOnboarding({
-        answers: {
-          target_role: answers.role,
-          work_mode: answers.mode,
-          preparation_focus: answers.focus,
-        },
-      });
-      setAnswersSaved(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save answers");
-    } finally {
-      setAnswersBusy(false);
+  function gotoStep(target: number) {
+    const targetStep = ONBOARDING_STEPS[target];
+    if (target < index) {
+      // Edit from the review screen: record the back transition server-side too.
+      backOnboardingState({ step: targetStep })
+        .then((next) => setState(next))
+        .catch(() => setState({ ...(state as OnboardingState), step: targetStep }));
+    } else {
+      setState({ ...(state as OnboardingState), step: targetStep });
     }
+  }
+
+  async function onSubmit() {
+    if (submitting) return;
+    setSubmitting(true);
+    setActionError(null);
+    try {
+      await submitProfile(draftRef.current);
+      router.replace("/dashboard");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not save your profile. Please retry.");
+      setSubmitting(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <p role="status" className="py-10 text-sm text-slate-500">
+        Loading your setup…
+      </p>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <Card>
+        <p role="alert" className="text-sm text-red-600">{loadError}</p>
+      </Card>
+    );
   }
 
   return (
-    <SectionShell
-      title="Resume Onboarding"
-      description="Select a resume, review the editable mock extraction, and answer three goal questions. Only file metadata is saved locally."
-    >
-      <Card>
-        <h2 className="text-base font-semibold text-ink">1. Resume file</h2>
-        <p className="mt-1 text-sm text-slate-500">
-          Accepted: PDF (.pdf) and DOCX (.docx), maximum 50 MB. The file content is never uploaded, stored,
-          logged, or sent to any backend, database, or model — only filename, type, and size are recorded.
-        </p>
-        <div className="mt-4">
-          <Field label="Resume file" hint="PDF or DOCX, up to 50 MB." error={fileError}>
-            <input
-              aria-label="Resume file"
-              type="file"
-              accept={ACCEPT_ATTR}
-              onChange={onFileChange}
-              className="w-full rounded-lg border border-slate-300 bg-card p-3 text-sm text-ink file:mr-3 file:min-h-11 file:rounded-lg file:border-0 file:bg-teal-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-teal-800 hover:file:bg-teal-100 focus:border-teal-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/30"
-            />
-          </Field>
-        </div>
-        <div className="mt-3 flex items-center gap-2">
-          {metaBusy && <span role="status" className="text-sm text-slate-500">Saving metadata…</span>}
-          {metaSaved && <StatusChip tone="positive">Saved locally — metadata only</StatusChip>}
-        </div>
-      </Card>
+    <div className="flex flex-col gap-6">
+      {step === "resume" && (
+        <ResumeStep
+          resume={resume}
+          extraction={extraction}
+          accountName={accountName}
+          onExtracted={onExtracted}
+          onRemoved={onResumeRemoved}
+        />
+      )}
+      {step === "details" && <DetailsStep draft={draft} onChange={setDraft} />}
+      {step === "experience" && <ExperienceStep draft={draft} onChange={setDraft} />}
+      {step === "skills" && <SkillsStep draft={draft} onChange={setDraft} />}
+      {step === "goal" && <GoalStep draft={draft} onChange={setDraft} />}
+      {step === "review" && <ReviewStep draft={draft} resume={resume} extraction={extraction} marks={marks} onEdit={gotoStep} />}
 
-      <Card aria-label="Mock extraction review">
-        <div className="flex items-center gap-2">
-          <FileText size={18} aria-hidden className="text-teal-700" />
-          <h2 className="text-base font-semibold text-ink">2. Review extraction</h2>
-          <StatusChip tone="warning">Local mock extraction — not real parsing</StatusChip>
-        </div>
-        {!metaSaved && <p className="mt-2 text-sm text-slate-500">Select a valid resume file to see the editable mock-extracted fields.</p>}
-        {metaSaved && (
-          <form onSubmit={onSaveProfile} className="mt-4 flex flex-col gap-4">
-            <Field label="Extracted skills (editable)">
-              <input aria-label="Extracted skills" className={CONTROL_CLASSES} value={skills} onChange={(e) => setSkills(e.target.value)} />
-            </Field>
-            <Field label="Headline">
-              <input aria-label="Headline" className={CONTROL_CLASSES} value={headline} onChange={(e) => setHeadline(e.target.value)} />
-            </Field>
-            <Field label="Location">
-              <input aria-label="Location" className={CONTROL_CLASSES} value={location} onChange={(e) => setLocation(e.target.value)} />
-            </Field>
-            <Field label="Goal">
-              <input aria-label="Goal" className={CONTROL_CLASSES} value={goal} onChange={(e) => setGoal(e.target.value)} />
-            </Field>
-            <div className="flex items-center gap-3">
-              <Button type="submit" disabled={profileBusy}>
-                {profileBusy ? "Saving…" : "Save profile"}
-              </Button>
-              {profileSaved && <StatusChip tone="positive">Profile saved</StatusChip>}
-            </div>
-          </form>
-        )}
-      </Card>
-
-      <Card>
-        <h2 className="text-base font-semibold text-ink">3. Goal questions</h2>
-        <form onSubmit={onSaveAnswers} className="mt-4 flex flex-col gap-4">
-          <Field label="Target role">
-            <input aria-label="Target role" className={CONTROL_CLASSES} value={answers.role} onChange={(e) => setAnswers({ ...answers, role: e.target.value })} />
-          </Field>
-          <Field label="Preferred work mode">
-            <input aria-label="Preferred work mode" className={CONTROL_CLASSES} placeholder="Remote, hybrid, or on-site" value={answers.mode} onChange={(e) => setAnswers({ ...answers, mode: e.target.value })} />
-          </Field>
-          <Field label="Preparation focus">
-            <input aria-label="Preparation focus" className={CONTROL_CLASSES} placeholder="e.g. DSA, system design, portfolio" value={answers.focus} onChange={(e) => setAnswers({ ...answers, focus: e.target.value })} />
-          </Field>
-          <div className="flex items-center gap-3">
-            <Button type="submit" disabled={answersBusy || !answers.role.trim()}>
-              {answersBusy ? "Saving…" : "Save answers"}
-            </Button>
-            {answersSaved && <StatusChip tone="positive">Answers saved</StatusChip>}
-          </div>
-        </form>
-      </Card>
-
-      {error && (
+      {actionError && (
         <Card>
-          <p role="alert" className="text-sm text-red-600">{error}</p>
+          <p role="alert" className="text-sm text-red-600">{actionError}</p>
         </Card>
       )}
-    </SectionShell>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" onClick={goBack} disabled={index === 0 || navBusy}>
+            <ArrowLeft size={16} aria-hidden />
+            Back
+          </Button>
+          {state?.status === "completed" && (
+            <Link
+              href="/profile"
+              className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-card px-4 py-2.5 text-sm font-semibold text-ink transition-colors duration-150 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+            >
+              Cancel edit
+            </Link>
+          )}
+        </div>
+        <div className="flex items-center gap-3">
+          <span role="status" aria-live="polite" className="text-xs text-slate-500">
+            {saveState === "saving" && "Saving draft…"}
+            {saveState === "saved" && "Draft saved"}
+            {saveState === "error" && (
+              <span role="alert" className="text-red-600">
+                Draft not saved —{" "}
+                <button type="button" className="underline" onClick={() => setDraft({ ...draftRef.current })}>
+                  retry
+                </button>
+              </span>
+            )}
+          </span>
+          {isLast ? (
+            <Button onClick={onSubmit} disabled={submitting || navBusy}>
+              <Send size={16} aria-hidden />
+              {submitting ? "Submitting…" : "Confirm and save profile"}
+            </Button>
+          ) : (
+            <Button onClick={goForward} disabled={navBusy}>
+              Continue
+              <ArrowRight size={16} aria-hidden />
+            </Button>
+          )}
+        </div>
+      </div>
+      <p className="text-xs text-slate-500">
+        Step {index + 1} of {ONBOARDING_STEPS.length}: {SETUP_STEP_LABELS[step]}
+      </p>
+    </div>
   );
 }

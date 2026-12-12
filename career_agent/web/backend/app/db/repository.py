@@ -8,6 +8,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from ..security import SESSION_TTL_SECONDS, new_token, peppered_hash
+from ..services.onboarding import initial_fields
 
 SESSION_TTL = timedelta(seconds=SESSION_TTL_SECONDS)
 STATE_TTL = timedelta(seconds=600)
@@ -170,6 +171,8 @@ class Repository:
         work_mode: str | None = None,
         preparation_focus: str | None = None,
     ) -> dict:
+        # Legacy records endpoint: never touches the Task 15 columns
+        # (full_name / experience_level), so an old client cannot wipe them.
         with self.conn:
             self.conn.execute(
                 """INSERT INTO profiles (user_id, headline, location, goal, work_mode, preparation_focus, updated_at)
@@ -192,6 +195,8 @@ class Repository:
             "goal": None,
             "work_mode": None,
             "preparation_focus": None,
+            "full_name": None,
+            "experience_level": None,
         }
 
     def upsert_onboarding(self, user_id: int, answers: dict[str, str]) -> dict:
@@ -210,6 +215,263 @@ class Repository:
         data = _row_to_dict(row)
         data["answers"] = json.loads(data.pop("answers_json"))
         return data
+
+    # --- versioned server-owned onboarding state (Task 14) ---
+
+    def get_onboarding_state(self, user_id: int) -> dict | None:
+        """Raw persisted state row, or None when the user has none yet."""
+        row = self.conn.execute("SELECT * FROM onboarding_state WHERE user_id = ?", (user_id,)).fetchone()
+        return _row_to_dict(row) if row else None
+
+    def put_onboarding_state(self, user_id: int, version: int, step: str, status: str, completed_at: str | None) -> dict:
+        with self.conn:
+            self.conn.execute(
+                """INSERT INTO onboarding_state (user_id, version, step, status, completed_at, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(user_id) DO UPDATE SET version=excluded.version, step=excluded.step,
+                       status=excluded.status, completed_at=excluded.completed_at, updated_at=excluded.updated_at""",
+                (user_id, version, step, status, completed_at, _now(), _now()),
+            )
+        row = self.get_onboarding_state(user_id)
+        assert row is not None
+        return row
+
+    # --- Task 15: profile draft autosave + atomic reviewed-profile submit ---
+
+    def get_profile_draft(self, user_id: int) -> dict:
+        row = self.conn.execute("SELECT * FROM profile_drafts WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return {"draft": None, "updated_at": None}
+        data = _row_to_dict(row)
+        return {"draft": json.loads(data["draft_json"]), "updated_at": data["updated_at"]}
+
+    def put_profile_draft(self, user_id: int, draft: dict) -> dict:
+        with self.conn:
+            self.conn.execute(
+                """INSERT INTO profile_drafts (user_id, draft_json, updated_at) VALUES (?, ?, ?)
+                   ON CONFLICT(user_id) DO UPDATE SET draft_json=excluded.draft_json, updated_at=excluded.updated_at""",
+                (user_id, json.dumps(draft), _now()),
+            )
+        return self.get_profile_draft(user_id)
+
+    def get_reviewed_profile(self, user_id: int) -> dict:
+        """Assemble the reviewed profile. Provenance is server-stamped: every
+        persisted value is 'manual' in Task 15 — no parser has run."""
+        profile = self.get_profile(user_id)
+        targets = self.list_targets(user_id)
+        review = self.conn.execute("SELECT * FROM reviewed_profile WHERE user_id = ?", (user_id,)).fetchone()
+        resumes = self.list_resume_metadata(user_id)
+        return {
+            "full_name": profile["full_name"],
+            "headline": profile["headline"],
+            "location": profile["location"],
+            "goal": profile["goal"],
+            "work_mode": profile["work_mode"],
+            "experience_level": profile["experience_level"],
+            "preparation_focus": profile["preparation_focus"],
+            "target_roles": [t["value"] for t in targets if t["kind"] == "role"],
+            "target_companies": [t["value"] for t in targets if t["kind"] == "company"],
+            "preferred_locations": [self._provenance(r, "value") for r in self._list(user_id, "preferred_locations")],
+            "education": [self._provenance(r) for r in self._list(user_id, "education_entries")],
+            "experience": [self._provenance(r) for r in self._list(user_id, "experience_entries")],
+            "skills": [self._provenance(r, "value") for r in self._list(user_id, "skills")],
+            "projects": [self._provenance(r) for r in self._list(user_id, "projects")],
+            "certifications": [self._provenance(r) for r in self._list(user_id, "certifications")],
+            "achievements": [self._provenance(r) for r in self._list(user_id, "achievements")],
+            "links": [self._provenance(r) for r in self._list(user_id, "profile_links")],
+            "reviewed_at": review["reviewed_at"] if review else None,
+            "resume": resumes[-1] if resumes else None,
+        }
+
+    def submit_profile(self, user_id: int, draft: dict, onboarding_fields: dict) -> dict:
+        """Atomically replace the user's reviewed profile: every section table
+        is rewritten in one transaction, targets are replaced (no duplicated
+        nested entries), identity/session rows are untouched, and the onboarding
+        state machine's completion is written in the same transaction."""
+        now = _now()
+        with self.conn:
+            for table in _PROFILE_SECTION_TABLES:
+                self.conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+            for entry in draft["education"]:
+                self.conn.execute(
+                    """INSERT INTO education_entries (user_id, institution, degree, branch, start_year, end_year, grade, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (user_id, entry["institution"], entry.get("degree"), entry.get("branch"), entry.get("start_year"), entry.get("end_year"), entry.get("grade"), now),
+                )
+            for entry in draft["experience"]:
+                self.conn.execute(
+                    """INSERT INTO experience_entries (user_id, kind, organization, role, location, start_date, end_date, is_current, description, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (user_id, entry["kind"], entry["organization"], entry["role"], entry.get("location"), entry.get("start_date"), entry.get("end_date"), 1 if entry.get("is_current") else 0, entry.get("description"), now),
+                )
+            for value in draft["skills"]:
+                self.conn.execute("INSERT INTO skills (user_id, value, created_at) VALUES (?, ?, ?)", (user_id, value, now))
+            for entry in draft["projects"]:
+                self.conn.execute(
+                    "INSERT INTO projects (user_id, title, description, technologies, url, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (user_id, entry["title"], entry.get("description"), entry.get("technologies"), entry.get("url"), now),
+                )
+            for entry in draft["certifications"]:
+                self.conn.execute(
+                    "INSERT INTO certifications (user_id, title, issuer, issue_date, url, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (user_id, entry["title"], entry.get("issuer"), entry.get("issue_date"), entry.get("url"), now),
+                )
+            for entry in draft["achievements"]:
+                self.conn.execute(
+                    "INSERT INTO achievements (user_id, title, description, date, url, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (user_id, entry["title"], entry.get("description"), entry.get("date"), entry.get("url"), now),
+                )
+            for value in draft["preferred_locations"]:
+                self.conn.execute("INSERT INTO preferred_locations (user_id, value, created_at) VALUES (?, ?, ?)", (user_id, value, now))
+            for link in draft.get("links", []):
+                self.conn.execute(
+                    "INSERT INTO profile_links (user_id, label, url, created_at) VALUES (?, ?, ?, ?)",
+                    (user_id, link["label"], link["url"], now),
+                )
+            # Preserve legacy headline/preparation_focus and identity rows.
+            existing = self.conn.execute("SELECT headline, preparation_focus FROM profiles WHERE user_id = ?", (user_id,)).fetchone()
+            headline = existing["headline"] if existing else None
+            preparation_focus = existing["preparation_focus"] if existing else None
+            self.conn.execute(
+                """INSERT INTO profiles (user_id, headline, location, goal, work_mode, preparation_focus, full_name, experience_level, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(user_id) DO UPDATE SET location=excluded.location, goal=excluded.goal,
+                       work_mode=excluded.work_mode, full_name=excluded.full_name,
+                       experience_level=excluded.experience_level, updated_at=excluded.updated_at""",
+                (user_id, headline, draft.get("location"), draft.get("goal"), draft.get("work_mode"), preparation_focus, draft.get("full_name"), draft.get("experience_level"), now),
+            )
+            self.conn.execute("DELETE FROM targets WHERE user_id = ?", (user_id,))
+            for role in draft["target_roles"]:
+                self.conn.execute("INSERT INTO targets (user_id, kind, value, created_at) VALUES (?, 'role', ?, ?)", (user_id, role, now))
+            for company in draft["target_companies"]:
+                self.conn.execute("INSERT INTO targets (user_id, kind, value, created_at) VALUES (?, 'company', ?, ?)", (user_id, company, now))
+            self.conn.execute(
+                """INSERT INTO reviewed_profile (user_id, reviewed_at, updated_at) VALUES (?, ?, ?)
+                   ON CONFLICT(user_id) DO UPDATE SET reviewed_at=excluded.reviewed_at, updated_at=excluded.updated_at""",
+                (user_id, now, now),
+            )
+            self.conn.execute(
+                """INSERT INTO onboarding_state (user_id, version, step, status, completed_at, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(user_id) DO UPDATE SET version=excluded.version, step=excluded.step,
+                       status=excluded.status, completed_at=excluded.completed_at, updated_at=excluded.updated_at""",
+                (user_id, onboarding_fields["version"], onboarding_fields["step"], onboarding_fields["status"], onboarding_fields["completed_at"], now, now),
+            )
+        return self.get_reviewed_profile(user_id)
+
+    def _list(self, user_id: int, table: str) -> list[dict]:
+        # Stable ordering: insertion order by primary key.
+        return [dict(r) for r in self.conn.execute(f"SELECT * FROM {table} WHERE user_id = ? ORDER BY id", (user_id,))]
+
+    @staticmethod
+    def _provenance(row: dict, value_key: str | None = None) -> dict:
+        data = _row_to_dict(row)
+        if value_key is not None:
+            data = {"value": data[value_key], "id": data["id"], "created_at": data["created_at"]}
+        data["provenance"] = "manual"  # server-stamped; no parser has run in Task 15
+        return data
+
+    # --- Task 16: server-owned extraction drafts (never raw bytes/text) ---
+
+    def replace_extraction_draft(
+        self,
+        user_id: int,
+        *,
+        run_id: str,
+        file_name: str,
+        file_type: str,
+        size_bytes: int,
+        parser_version: str,
+        draft: dict,
+        mock: bool,
+        ttl_seconds: int,
+    ) -> dict:
+        """One transaction: a newer successful extraction supersedes the earlier
+        unreviewed draft, and replacing the resume drops its metadata rows."""
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(seconds=ttl_seconds)
+        with self.conn:
+            self.conn.execute("DELETE FROM extraction_drafts WHERE user_id = ?", (user_id,))
+            self.conn.execute("DELETE FROM resume_metadata WHERE user_id = ?", (user_id,))
+            self.conn.execute(
+                "INSERT INTO resume_metadata (user_id, file_name, file_type, size_bytes, extraction_status, created_at) VALUES (?, ?, ?, ?, 'extracted', ?)",
+                (user_id, file_name, file_type, size_bytes, now.isoformat()),
+            )
+            self.conn.execute(
+                """INSERT INTO extraction_drafts (user_id, run_id, resume_file_name, resume_file_type, resume_size_bytes,
+                                                  status, parser_version, schema_version, mock, draft_json, created_at, expires_at)
+                   VALUES (?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?)""",
+                (
+                    user_id,
+                    run_id,
+                    file_name,
+                    file_type,
+                    size_bytes,
+                    parser_version,
+                    draft["schema_version"],
+                    1 if mock else 0,
+                    json.dumps(draft),
+                    now.isoformat(),
+                    expires.isoformat(),
+                ),
+            )
+        row = self.get_extraction_draft_record(user_id)
+        assert row is not None
+        return row
+
+    def get_extraction_draft_record(self, user_id: int) -> dict | None:
+        row = self.conn.execute("SELECT * FROM extraction_drafts WHERE user_id = ?", (user_id,)).fetchone()
+        return _row_to_dict(row) if row else None
+
+    def get_usable_extraction_draft(self, user_id: int) -> dict | None:
+        """The current draft, or None when absent or expired. Expired drafts are
+        unusable and removed on read."""
+        row = self.get_extraction_draft_record(user_id)
+        if row is None:
+            return None
+        if row["expires_at"] < _now():
+            with self.conn:
+                self.conn.execute("DELETE FROM extraction_drafts WHERE user_id = ?", (user_id,))
+            return None
+        return row
+
+    def delete_resume_extraction(self, user_id: int) -> dict:
+        """Removing the resume removes its unreviewed extraction draft and the
+        safe resume metadata rows."""
+        counts: dict[str, int] = {}
+        with self.conn:
+            for table in ("extraction_drafts", "resume_metadata"):
+                cur = self.conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+                counts[table] = cur.rowcount
+        return counts
+
+    # --- Task 16: Delete career profile (one transaction; account/session preserved) ---
+
+    def delete_career_profile(self, user_id: int) -> dict:
+        """Delete every user-scoped career record in one transaction and reset the
+        onboarding state to the first step of the current version. The user row,
+        sessions, and OAuth identities are preserved. On any failure the whole
+        transaction rolls back — partial deletion is not allowed."""
+        counts: dict[str, int] = {}
+        with self.conn:
+            # diagnostic_answers has no user_id column; remove it with its sessions first.
+            cur = self.conn.execute(
+                "DELETE FROM diagnostic_answers WHERE session_id IN (SELECT id FROM diagnostic_sessions WHERE user_id = ?)",
+                (user_id,),
+            )
+            counts["diagnostic_answers"] = cur.rowcount
+            for table in _CAREER_PROFILE_TABLES:
+                cur = self.conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+                counts[table] = cur.rowcount
+            fields = initial_fields()
+            self.conn.execute(
+                """INSERT INTO onboarding_state (user_id, version, step, status, completed_at, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, NULL, ?, ?)
+                   ON CONFLICT(user_id) DO UPDATE SET version=excluded.version, step=excluded.step,
+                       status=excluded.status, completed_at=NULL, updated_at=excluded.updated_at""",
+                (user_id, fields["version"], fields["step"], fields["status"], _now(), _now()),
+            )
+        return counts
 
     def add_resume_metadata(self, user_id: int, file_name: str, file_type: str, size_bytes: int, extraction_status: str) -> dict:
         with self.conn:
@@ -429,6 +691,167 @@ class Repository:
             "SELECT * FROM social_drafts WHERE user_id = ? ORDER BY id", (user_id,)
         )]
 
+    # --- Task 17: adaptive diagnostic sessions (versioned bank/rubric, answers) ---
+
+    def create_diagnostic_session(
+        self,
+        user_id: int,
+        *,
+        mode: str,
+        target_role: str | None,
+        question_set_version: int,
+        rubric_version: int,
+        market_context: dict | None,
+    ) -> dict:
+        with self.conn:
+            cur = self.conn.execute(
+                """INSERT INTO diagnostic_sessions (user_id, mode, target_role, question_set_version, rubric_version,
+                                                   status, market_context_json, started_at)
+                   VALUES (?, ?, ?, ?, ?, 'in_progress', ?, ?)""",
+                (
+                    user_id,
+                    mode,
+                    target_role,
+                    question_set_version,
+                    rubric_version,
+                    json.dumps(market_context) if market_context else None,
+                    _now(),
+                ),
+            )
+        return self._get_scoped("diagnostic_sessions", user_id, cur.lastrowid)
+
+    def get_diagnostic_session(self, user_id: int, session_id: int) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM diagnostic_sessions WHERE id = ? AND user_id = ?", (session_id, user_id)
+        ).fetchone()
+        return _row_to_dict(row) if row else None
+
+    def list_diagnostic_sessions(self, user_id: int) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM diagnostic_sessions WHERE user_id = ? ORDER BY id", (user_id,)
+        )]
+
+    def get_diagnostic_answers(self, session_id: int) -> dict[str, dict]:
+        rows = self.conn.execute(
+            "SELECT question_id, answer, answer_mode, answered_at FROM diagnostic_answers WHERE session_id = ? ORDER BY id",
+            (session_id,),
+        ).fetchall()
+        return {row["question_id"]: dict(row) for row in rows}
+
+    def upsert_diagnostic_answer(self, session_id: int, question_id: str, answer: str, answer_mode: str) -> dict:
+        """One answer per question per session; re-answering revises it in place."""
+        with self.conn:
+            self.conn.execute(
+                """INSERT INTO diagnostic_answers (session_id, question_id, answer, answer_mode, answered_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(session_id, question_id) DO UPDATE SET answer=excluded.answer,
+                       answer_mode=excluded.answer_mode, answered_at=excluded.answered_at""",
+                (session_id, question_id, answer, answer_mode, _now()),
+            )
+        row = self.conn.execute(
+            "SELECT question_id, answer, answer_mode, answered_at FROM diagnostic_answers WHERE session_id = ? AND question_id = ?",
+            (session_id, question_id),
+        ).fetchone()
+        assert row is not None
+        return dict(row)
+
+    def complete_diagnostic_session(
+        self,
+        user_id: int,
+        session_id: int,
+        *,
+        result: dict,
+        integrity_affirmed_at: str,
+    ) -> dict | None:
+        """One transaction: mark the session completed with its computed result
+        and integrity affirmation, and — for a goal diagnostic — also record a
+        legacy diagnostic attempt so existing attempt-based flows keep working."""
+        session = self.get_diagnostic_session(user_id, session_id)
+        if session is None or session["status"] != "in_progress":
+            return None
+        with self.conn:
+            self.conn.execute(
+                """UPDATE diagnostic_sessions SET status = 'completed', result_json = ?, integrity_affirmed = 1,
+                       integrity_affirmed_at = ?, completed_at = ? WHERE id = ? AND user_id = ?""",
+                (json.dumps(result), integrity_affirmed_at, _now(), session_id, user_id),
+            )
+            if session["mode"] == "goal_diagnostic" and session["target_role"]:
+                answers = self.get_diagnostic_answers(session_id)
+                self.conn.execute(
+                    "INSERT INTO diagnostic_attempts (user_id, role, answers_json, created_at) VALUES (?, ?, ?, ?)",
+                    (user_id, session["target_role"], json.dumps({qid: a["answer"] for qid, a in answers.items()}), _now()),
+                )
+        row = self.get_diagnostic_session(user_id, session_id)
+        assert row is not None
+        return row
+
+    def confirm_diagnostic_goal(self, user_id: int, session_id: int, path: str) -> dict | None:
+        """Explicit confirmation turns a suggested career path into the active
+        goal: one transaction records it on the session and adds the role target
+        if the user does not have it yet."""
+        session = self.get_diagnostic_session(user_id, session_id)
+        if session is None or session["status"] != "completed" or session["mode"] != "career_discovery":
+            return None
+        with self.conn:
+            self.conn.execute(
+                "UPDATE diagnostic_sessions SET confirmed_goal = ? WHERE id = ? AND user_id = ? AND confirmed_goal IS NULL",
+                (path, session_id, user_id),
+            )
+            exists = self.conn.execute(
+                "SELECT 1 FROM targets WHERE user_id = ? AND kind = 'role' AND value = ?", (user_id, path)
+            ).fetchone()
+            if not exists:
+                self.conn.execute(
+                    "INSERT INTO targets (user_id, kind, value, created_at) VALUES (?, 'role', ?, ?)",
+                    (user_id, path, _now()),
+                )
+        row = self.get_diagnostic_session(user_id, session_id)
+        assert row is not None
+        return row
+
+    def upsert_action_engagement(self, user_id: int, action_id: str, action_type: str, state: str, note: str) -> dict:
+        """One engagement row per (user, action): saving again moves the state."""
+        now = _now()
+        with self.conn:
+            self.conn.execute(
+                """INSERT INTO development_action_engagements
+                       (user_id, action_id, action_type, state, note, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (user_id, action_id) DO UPDATE SET
+                       action_type = excluded.action_type,
+                       state = excluded.state,
+                       note = excluded.note,
+                       updated_at = excluded.updated_at""",
+                (user_id, action_id, action_type, state, note, now, now),
+            )
+        row = self.conn.execute(
+            "SELECT * FROM development_action_engagements WHERE user_id = ? AND action_id = ?",
+            (user_id, action_id),
+        ).fetchone()
+        assert row is not None
+        return _row_to_dict(row)
+
+    def get_action_engagement(self, user_id: int, action_id: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM development_action_engagements WHERE user_id = ? AND action_id = ?",
+            (user_id, action_id),
+        ).fetchone()
+        return _row_to_dict(row) if row else None
+
+    def list_action_engagements(self, user_id: int) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM development_action_engagements WHERE user_id = ? ORDER BY updated_at DESC, id DESC",
+            (user_id,),
+        )]
+
+    def delete_action_engagement(self, user_id: int, action_id: str) -> bool:
+        with self.conn:
+            cur = self.conn.execute(
+                "DELETE FROM development_action_engagements WHERE user_id = ? AND action_id = ?",
+                (user_id, action_id),
+            )
+        return cur.rowcount > 0
+
     def delete_scoped(self, table: str, user_id: int, record_id: int) -> bool:
         if table not in _DELETABLE_TABLES:
             raise ValueError(f"table not deletable: {table}")
@@ -440,10 +863,16 @@ class Repository:
         """Retention/deletion: removes every record of the user, then the user row."""
         counts: dict[str, int] = {}
         with self.conn:
+            # diagnostic_answers has no user_id column; remove it with its sessions first.
+            cur = self.conn.execute(
+                "DELETE FROM diagnostic_answers WHERE session_id IN (SELECT id FROM diagnostic_sessions WHERE user_id = ?)",
+                (user_id,),
+            )
+            counts["diagnostic_answers"] = cur.rowcount
             for table in _DELETABLE_TABLES:
                 cur = self.conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
                 counts[table] = cur.rowcount
-            for table in ("profiles", "onboarding_answers"):
+            for table in ("profiles", "onboarding_answers", "onboarding_state", "profile_drafts", "reviewed_profile", "extraction_drafts"):
                 cur = self.conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
                 counts[table] = cur.rowcount
             for table in ("sessions", "oauth_identities"):
@@ -473,5 +902,58 @@ _DELETABLE_TABLES = frozenset(
         "applications",
         "mail_triage",
         "social_drafts",
+        "education_entries",
+        "experience_entries",
+        "skills",
+        "projects",
+        "certifications",
+        "achievements",
+        "preferred_locations",
+        "profile_links",
+        "extraction_drafts",
+        "diagnostic_sessions",
+        "development_action_engagements",
     }
+)
+
+_PROFILE_SECTION_TABLES = (
+    "education_entries",
+    "experience_entries",
+    "skills",
+    "projects",
+    "certifications",
+    "achievements",
+    "preferred_locations",
+    "profile_links",
+)
+
+# Career-profile deletion scope: every user-owned career record whose meaning
+# depends on the career profile. Identity (users, sessions, oauth_identities)
+# is never in this list.
+_CAREER_PROFILE_TABLES = (
+    "resume_metadata",
+    "extraction_drafts",
+    "profile_drafts",
+    "reviewed_profile",
+    "education_entries",
+    "experience_entries",
+    "skills",
+    "projects",
+    "certifications",
+    "achievements",
+    "preferred_locations",
+    "profile_links",
+    "targets",
+    "profiles",
+    "onboarding_answers",
+    "diagnostic_attempts",
+    "roadmap_items",
+    "sources",
+    "opportunities",
+    "events",
+    "applications",
+    "mail_triage",
+    "social_drafts",
+    "diagnostic_sessions",
+    "development_action_engagements",
 )

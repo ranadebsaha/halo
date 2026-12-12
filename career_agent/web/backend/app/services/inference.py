@@ -1,26 +1,67 @@
-"""Provider abstraction. In mock mode no provider is contacted. In real mode only
-the chat endpoint is connected; the structured endpoints raise
-EndpointNotConnectedError, which the app maps to a clear 501. The
-OpenAI-compatible endpoint is read from the environment at request time; missing
-configuration raises ProviderConfigError, which the app maps to a clear 502."""
+"""Provider abstraction and typed structured inference. Mock mode never contacts a
+provider. Real mode calls the private OpenAI-compatible endpoint whose settings are
+read from the environment at request time (server-only, never sent to the client):
+missing configuration raises ProviderConfigError (502), and malformed, ungrounded,
+or schema-invalid model output raises ModelOutputError (also 502). No route returns
+mock content labelled as live. Requests carry only the minimum necessary candidate
+data from the request body plus the supplied source context."""
 
 from __future__ import annotations
-
-from typing import Any
 
 import httpx
 
 from .. import config, mock_data
-from ..schemas import ChatMessage, Task
-from .agent import SYSTEM_PROMPT, TASK_INSTRUCTIONS
+from ..schemas import (
+    ACTIONABLE_STATUSES,
+    CalendarEvent,
+    ChatMessage,
+    JobMatchPayload,
+    MailTriagePayload,
+    PostsDraftPayload,
+    RoadmapSuggestPayload,
+    RoadmapSuggestion,
+    ResumeDiagnosePayload,
+    Task,
+)
+from ..resume_schemas import ResumeExtractionPayload
+from .agent import RESUME_EXTRACTION_SYSTEM, STRUCTURED_OUTPUT_NOTE, SYSTEM_PROMPT, TASK_INSTRUCTIONS
+from .structured import ModelOutputError, parse_resume_extraction, parse_typed, require_evidence_quoted, require_urls_grounded
 
 
 class ProviderConfigError(RuntimeError):
     """Raised when real mode is enabled but the endpoint is not configured."""
 
 
-class EndpointNotConnectedError(RuntimeError):
-    """Raised in real mode by endpoints whose real responses are not yet parsed."""
+MAX_CHAT_HISTORY_MESSAGES = 20
+MAX_CHAT_HISTORY_CHARS = 24_000
+
+
+def _endpoint() -> tuple[str, str, str | None]:
+    base_url, model, api_key = config.model_endpoint()
+    if not base_url or not model:
+        raise ProviderConfigError(
+            "Mock mode is disabled and the private endpoint is not configured: "
+            f"set {config.MODEL_BASE_URL_ENV} and {config.MODEL_NAME_ENV} in the environment."
+        )
+    return base_url, model, api_key
+
+
+def _chat_completion(messages: list[dict[str, str]], max_tokens: int = 1024) -> str:
+    """Call the private endpoint and return the stripped assistant content."""
+    base_url, model, api_key = _endpoint()
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    payload = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": max_tokens}
+    try:
+        response = httpx.post(f"{base_url}/chat/completions", headers=headers, json=payload, timeout=180.0)
+        response.raise_for_status()
+        content = str(response.json()["choices"][0]["message"]["content"]).strip()
+    except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
+        raise RuntimeError(f"Private model request failed: {error}") from error
+    if not content:
+        raise ModelOutputError("Private model returned an empty reply.")
+    return content
 
 
 def generate_chat(task: Task, messages: list[ChatMessage], source_context: str) -> str:
@@ -28,46 +69,170 @@ def generate_chat(task: Task, messages: list[ChatMessage], source_context: str) 
     if config.mock_mode():
         return mock_data.mock_chat_reply(task)
 
-    base_url, model, api_key = config.model_endpoint()
-    if not base_url or not model:
-        raise ProviderConfigError(
-            "Mock mode is disabled and the private endpoint is not configured: "
-            f"set {config.MODEL_BASE_URL_ENV} and {config.MODEL_NAME_ENV} in the environment."
-        )
+    try:
+        last_user_index = max(index for index, message in enumerate(messages) if message.role == "user")
+    except ValueError as error:
+        raise ModelOutputError("Chat history must contain a user message.") from error
 
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    last_user = next(m.content for m in reversed(messages) if m.role == "user")
+    # The API is stateless, so conversational memory comes from replaying recent
+    # user/assistant turns. Never trust a browser-supplied system message, and
+    # bound replay size so one long chat cannot exhaust the model context window.
+    replay: list[ChatMessage] = []
+    replay_chars = 0
+    for message in reversed(messages[: last_user_index + 1]):
+        if message.role not in {"user", "assistant"}:
+            continue
+        if replay_chars + len(message.content) > MAX_CHAT_HISTORY_CHARS and replay:
+            break
+        replay.append(message)
+        replay_chars += len(message.content)
+        if len(replay) >= MAX_CHAT_HISTORY_MESSAGES:
+            break
+    replay.reverse()
+
     chat_messages: list[dict[str, str]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
+    ]
+    for index, message in enumerate(replay):
+        content = message.content
+        if index == len(replay) - 1:
+            content = (
+                f"Task: {task.value}\n{TASK_INSTRUCTIONS[task]}\n\n"
+                f"SOURCE CONTEXT:\n{source_context}\n\nREQUEST:\n{content}"
+            )
+        chat_messages.append({"role": message.role, "content": content})
+    reply = _chat_completion(chat_messages)
+    require_urls_grounded(reply, source_context)
+    return reply
+
+
+def _generate_payload(task: Task, request_body: str, source_context: str, shape: str) -> str:
+    """Call the model for a structured task and return the raw reply text."""
+    chat_messages: list[dict[str, str]] = [
+        {"role": "system", "content": f"{SYSTEM_PROMPT}\n{STRUCTURED_OUTPUT_NOTE}"},
         {
             "role": "user",
             "content": (
-                f"Task: {task.value}\n{TASK_INSTRUCTIONS[task]}\n\n"
-                f"SOURCE CONTEXT:\n{source_context}\n\nREQUEST:\n{last_user}"
+                f"Task: {task.value}\n{TASK_INSTRUCTIONS[task]}\nExpected JSON shape: {shape}\n\n"
+                f"SOURCE CONTEXT:\n{source_context}\n\nREQUEST:\n{request_body}"
             ),
         },
     ]
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": chat_messages,
-        "temperature": 0.2,
-        "max_tokens": 1024,
-    }
-    try:
-        response = httpx.post(f"{base_url}/chat/completions", headers=headers, json=payload, timeout=180.0)
-        response.raise_for_status()
-        body = response.json()
-        return str(body["choices"][0]["message"]["content"]).strip()
-    except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
-        raise RuntimeError(f"Private model request failed: {error}") from error
+    return _chat_completion(chat_messages, max_tokens=2048)
 
 
-def require_connected(endpoint: str) -> None:
-    """Refuse a structured endpoint in real mode until its response parsing lands."""
-    if not config.mock_mode():
-        raise EndpointNotConnectedError(
-            f"{endpoint} is not connected to live inference yet: only /api/chat is. "
-            "Run with CAREER_AGENT_MOCK=true for deterministic fixtures."
-        )
+# Structured workflows, in the Task 12 connection order.
+
+
+def generate_resume_questions(resume_text: str, target_role: str, source_context: str) -> list[str]:
+    raw = _generate_payload(
+        Task.RESUME,
+        f"RESUME:\n{resume_text}\n\nTARGET ROLE:\n{target_role}",
+        source_context,
+        '{"questions": ["scenario 1", "scenario 2", "scenario 3"]} — exactly 3 or 4 numbered scenario questions',
+    )
+    return parse_typed(raw, ResumeDiagnosePayload, source_context).questions
+
+
+def generate_calendar_event(event: CalendarEvent, source_context: str) -> CalendarEvent:
+    raw = _generate_payload(
+        Task.CALENDAR,
+        f"EVENT INPUT:\n{event.model_dump_json()}",
+        source_context,
+        '{"title": "...", "start": "...", "end": "...", "location": "...", "reminder_minutes": 1440, "url": "...", "notes": "..."}',
+    )
+    return parse_typed(raw, CalendarEvent, source_context)
+
+
+def generate_job_match(resume_text: str, target_role: str, job_descriptions: list[str], source_context: str) -> JobMatchPayload:
+    body = (
+        f"RESUME:\n{resume_text}\n\nTARGET ROLE:\n{target_role}\n\nJOB DESCRIPTIONS:\n"
+        + "\n---\n".join(job_descriptions)
+    )
+    raw = _generate_payload(
+        Task.JOBS,
+        body,
+        source_context,
+        '{"gaps": [{"skill": "...", "evidence": "..."}], "resources": ["..."]}',
+    )
+    return parse_typed(raw, JobMatchPayload, source_context)
+
+
+def generate_mail_triage(message: str, source_context: str) -> MailTriagePayload:
+    raw = _generate_payload(
+        Task.MAIL,
+        f"MESSAGE:\n{message}",
+        source_context,
+        '{"status": "one of Applied | Shortlisted | Coding Test | Interview Scheduled | Selected/Offer/Winner | Rejected",'
+        ' "evidence": ["quote exact words from the message"], "checklist_48h": ["..."] or null}',
+    )
+    payload = parse_typed(raw, MailTriagePayload, source_context)
+    require_evidence_quoted(payload.evidence, message)
+    if payload.status in ACTIONABLE_STATUSES and not payload.checklist_48h:
+        raise ModelOutputError(f"Actionable status {payload.status.value!r} must carry a 48-hour checklist.")
+    if payload.status not in ACTIONABLE_STATUSES:
+        payload.checklist_48h = None
+    return payload
+
+
+def generate_posts(status: str, details: str, source_context: str) -> PostsDraftPayload:
+    raw = _generate_payload(
+        Task.POSTS,
+        f"STATUS: {status}\nDETAILS:\n{details}",
+        source_context,
+        '{"linkedin": "...", "x": "..."} — two clearly distinct drafts',
+    )
+    payload = parse_typed(raw, PostsDraftPayload, source_context)
+    if payload.linkedin == payload.x:
+        raise ModelOutputError("LinkedIn and X drafts must be distinct.")
+    return payload
+
+
+def generate_resume_extraction(resume_text: str) -> ResumeExtractionPayload:
+    """Structured resume extraction through the server-only private endpoint.
+
+    Only the bounded extracted resume text and the extraction schema are sent —
+    no account records, activity, mail, or chat history. Real mode with missing
+    endpoint configuration raises ProviderConfigError (502) via _endpoint()."""
+    raw = _chat_completion(
+        [
+            {"role": "system", "content": f"{RESUME_EXTRACTION_SYSTEM}\n{STRUCTURED_OUTPUT_NOTE}"},
+            {
+                "role": "user",
+                "content": (
+                    "Extract the profile fields explicitly present in this resume text. Leave absent "
+                    "fields empty; never infer. Expected JSON shape: {\"full_name\": ..., \"location\": ..., "
+                    "\"experience_level\": \"fresher\\\"|\\\"experienced\\\"|null, \"links\": [{\"label\", \"url\"}], "
+                    "\"education\": [...], \"experience\": [...], \"skills\": [...], \"projects\": [...], "
+                    "\"certifications\": [...], \"achievements\": [...]} with an optional \"note\" on any "
+                    "ambiguous field.\n\nRESUME TEXT:\n" + resume_text
+                ),
+            },
+        ],
+        max_tokens=4096,
+    )
+    return parse_resume_extraction(raw)
+
+
+def generate_roadmap_suggestions(goal: str, target_role: str, source_context: str) -> list[RoadmapSuggestion]:
+    role_line = f"\nTARGET ROLE:\n{target_role}" if target_role.strip() else ""
+    raw = _chat_completion(
+        [
+            {"role": "system", "content": f"{SYSTEM_PROMPT}\n{STRUCTURED_OUTPUT_NOTE}"},
+            {
+                "role": "user",
+                "content": (
+                    "Suggest a small prioritized set of roadmap actions grounded only in the supplied "
+                    'source context. Expected JSON shape: {"suggestions": [{"title": "...", "source_url": "..."}]} '
+                    "— each source_url must be copied verbatim from the source context.\n\n"
+                    f"GOAL:\n{goal}{role_line}\n\nSOURCE CONTEXT:\n{source_context}"
+                ),
+            },
+        ],
+        max_tokens=2048,
+    )
+    payload = parse_typed(raw, RoadmapSuggestPayload, source_context)
+    for suggestion in payload.suggestions:
+        if not suggestion.source_url:
+            raise ModelOutputError("Each roadmap suggestion must name the source URL it comes from.")
+    return payload.suggestions
