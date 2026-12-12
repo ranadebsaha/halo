@@ -26,7 +26,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from .routers import activity, auth, calendar, career_map, chat, development, diagnostic, health, jobs, mail, onboarding, posts, profile, records, resume, roadmap
+from .routers import activity, assistant, auth, calendar, career_map, chat, development, diagnostic, health, jobs, mail, onboarding, posts, profile, records, resume, roadmap
 from .services.google_oauth import OAuthConfigError, OAuthProtocolError
 from .services.inference import ProviderConfigError
 from .services.resume_extraction import ResumeRejected
@@ -73,5 +73,5 @@ async def resume_rejected_handler(_: Request, exc: ResumeRejected) -> JSONRespon
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, "code": exc.code})
 
 
-for router in (auth.router, health.router, chat.router, resume.router, jobs.router, calendar.router, mail.router, posts.router, roadmap.router, records.router, onboarding.router, profile.router, diagnostic.router, career_map.router, development.router, activity.router):
+for router in (auth.router, health.router, chat.router, resume.router, jobs.router, calendar.router, mail.router, posts.router, roadmap.router, records.router, onboarding.router, profile.router, diagnostic.router, career_map.router, development.router, activity.router, assistant.router):
     app.include_router(router, prefix="/api")

@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 
 import { useEffect, useRef, useState } from "react";
 
-import { ChevronDown, ClipboardList, Compass, FolderOpen, Mail, Map, Menu, Share2, Target, FileText, X } from "lucide-react";
+import { BookOpenCheck, ChevronDown, ClipboardList, Compass, FolderOpen, Mail, Map, Menu, Share2, Target, FileText, X } from "lucide-react";
 
 import AccountMenu from "@/components/AccountMenu";
 
@@ -20,6 +20,7 @@ const SECONDARY_ICONS: Record<string, React.ComponentType<{ size?: number; class
   "/guidance": Compass,
   "/resume": FileText,
   "/roadmap": Map,
+  "/actions": BookOpenCheck,
   "/mail": Mail,
   "/posts": Share2,
 };

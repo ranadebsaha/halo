@@ -731,3 +731,17 @@ export function dismissProfileSuggestion(
 export function restoreProfileSuggestion(suggestionId: string): Promise<void> {
   return del(`/api/activity/suggestions/${encodeURIComponent(suggestionId)}/dismiss`);
 }
+
+// Task 21: contextual assistant. The request carries the conversation only; the
+// server assembles the trusted context and reports which sources it used.
+
+import type { AssistantChatResponse, AssistantContext } from "./assistant";
+import type { ChatMessage } from "./types";
+
+export function getAssistantContext(): Promise<AssistantContext> {
+  return get<AssistantContext>("/api/assistant/context");
+}
+
+export function assistantChat(body: { messages: ChatMessage[] }): Promise<AssistantChatResponse> {
+  return post<{ messages: ChatMessage[] }, AssistantChatResponse>("/api/assistant/chat", body);
+}
