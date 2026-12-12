@@ -23,15 +23,19 @@ done and is not claimed here. It is a prerequisite check before any deployment d
 - Model inference: mock mode by default; live mode reads `MODEL_BASE_URL` / `MODEL_NAME` /
   `MODEL_API_KEY` server-side at request time only. No provider setting is ever sent to the
   browser (regression-tested with sentinel values in `tests/test_privacy.py`).
-- Chat memory: inference APIs are stateless. The guidance UI sends the current in-page
-  conversation on each request, and the backend now safely replays at most the latest 20
-  user/assistant messages (24,000 input characters) while rejecting browser-supplied system
-  prompts. This remembers earlier turns within the active page and model context, but it is
-  not durable memory: a refresh/new browser session clears it because chat transcripts are
-  not persisted in SQLite yet.
-- Resume handling: metadata only (file name/type/size/extraction status). Raw resume bytes are
-  never sent to the backend or stored (422 on any content field; page-level test asserts no file
-  content is transmitted).
+- Chat memory: inference APIs are stateless. The assistant rail (`/api/assistant/chat`, Task 21)
+  sends only the active in-page conversation; the server assembles the trusted context from the
+  caller's own records and returns it for disclosure through `/api/assistant/context`, and the
+  legacy `/api/chat` passthrough carries at most the latest 20 user/assistant messages (24,000
+  input characters) while rejecting browser-supplied system prompts. Both remember earlier turns
+  within the active page only: a refresh or new browser session clears them because no transcript
+  is persisted in SQLite.
+- Resume handling: PDF/DOCX only, at most 10 MB, enforced while streaming by
+  `POST /api/resume/upload` (Task 16). Raw bytes are parsed locally (pypdf; stdlib zip/XML for
+  DOCX) in a generated temporary file deleted in a `finally` path, and raw text stays in request
+  memory only — the database keeps just the structured draft, per-field provenance, and safe file
+  metadata. `DELETE /api/profile/career` removes the metadata and draft; no resume content is used
+  for training.
 
 ## 2. Host options (comparison only — no selection made)
 
@@ -88,9 +92,11 @@ Never use `--expose-public`: possession of the private URL alone must not grant 
 
 ## 6. File storage
 
-- Today no raw resume file is stored at all (metadata only). If real parsing/storage is ever
-  approved, it needs object storage with per-user scoping, size/MIME limits, a malware-scanning
-  policy, and a retention/deletion rule. Decision required; out of scope until then.
+- No uploaded resume is retained after extraction: `POST /api/resume/upload` writes the bytes to a
+  generated temporary file that is deleted in a `finally` path, and only the structured draft with
+  per-field provenance and safe file metadata persist. Object storage is still not connected; if
+  retaining originals is ever approved, it needs per-user scoping, size/MIME limits, a
+  malware-scanning policy, and a retention/deletion rule. Decision required; out of scope until then.
 
 ## 7. Deletion and retention policy (current behavior, to be ratified)
 
@@ -98,7 +104,9 @@ Never use `--expose-public`: possession of the private URL alone must not grant 
   opportunities, events, applications, mail triage, social drafts, diagnostic attempts, resume
   metadata) and revokes the session; regression-tested in `tests/test_privacy.py` and
   `tests/test_diagnostics.py`.
-- Raw resume content is never persisted; only metadata is stored.
+- Raw resume content is never persisted: the temporary file is deleted after extraction, and only
+  the structured draft, per-field provenance, and safe metadata survive (`DELETE /api/profile/career`
+  removes them with the career profile).
 - Decision required: retention window for inactive accounts and the exact deletion SLA.
 
 ## 8. Monitoring and error states
@@ -123,7 +131,7 @@ Never use `--expose-public`: possession of the private URL alone must not grant 
 2. Domain and DNS ownership.
 3. Production OAuth redirect URI approval in Google Cloud Console.
 4. Production database provider and migration/backup plan.
-5. File-storage policy if resume parsing is ever enabled.
+5. File-storage policy if a retained original resume is ever approved.
 6. Retention/deletion SLA for accounts and data.
 7. Monitoring/alerting target.
 8. Completion of the deferred live-H200-endpoint browser verification of `/api/chat` and the

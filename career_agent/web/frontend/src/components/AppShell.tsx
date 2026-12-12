@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 
 import { useEffect, useRef, useState } from "react";
 
-import { BookOpenCheck, ChevronDown, ClipboardList, Compass, FolderOpen, Mail, Map, Menu, Share2, Target, FileText, X } from "lucide-react";
+import { BookOpenCheck, ChevronDown, ClipboardList, FolderOpen, Mail, Map, Menu, Share2, Target, X } from "lucide-react";
 
 import AccountMenu from "@/components/AccountMenu";
 
@@ -14,11 +14,12 @@ import MockBadge from "@/components/MockBadge";
 
 import { PRIMARY_NAV_LINKS, SECONDARY_NAV_LINKS } from "@/lib/navigation";
 
+// Task 24: one icon per route that is still an entry point. `/onboarding` and
+// `/guidance` are retired entry points (see `lib/navigation.ts`), so they carry
+// no icon here and are never rendered in the disclosure.
 const SECONDARY_ICONS: Record<string, React.ComponentType<{ size?: number; className?: string; "aria-hidden"?: boolean }>> = {
   "/targets": Target,
-  "/onboarding": ClipboardList,
-  "/guidance": Compass,
-  "/resume": FileText,
+  "/resume": ClipboardList,
   "/roadmap": Map,
   "/actions": BookOpenCheck,
   "/mail": Mail,

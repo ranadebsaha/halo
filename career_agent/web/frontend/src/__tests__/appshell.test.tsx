@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import AppShell from "@/components/AppShell";
 
-import { NAV_LINKS, PRIMARY_NAV_LINKS, SECONDARY_NAV_LINKS } from "@/lib/navigation";
+import { NAV_LINKS, PRIMARY_NAV_LINKS, RETIRED_ENTRY_POINTS, SECONDARY_NAV_LINKS } from "@/lib/navigation";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/dashboard",
@@ -59,7 +59,7 @@ describe("AppShell (Task 14 reduced navigation)", () => {
   it("exposes every preserved route under the labelled secondary More tools disclosure", async () => {
     renderShell();
     expect(SECONDARY_NAV_LINKS.map((l) => l.href).sort()).toEqual(
-      ["/targets", "/onboarding", "/guidance", "/resume", "/roadmap", "/actions", "/mail", "/posts"].sort()
+      ["/targets", "/resume", "/roadmap", "/actions", "/mail", "/posts"].sort()
     );
     const toggle = screen.getAllByRole("button", { name: /More tools/ })[0];
     expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -69,7 +69,12 @@ describe("AppShell (Task 14 reduced navigation)", () => {
     for (const link of SECONDARY_NAV_LINKS) {
       expect(group.querySelector(`a[href="${link.href}"]`)).not.toBeNull();
     }
-    // The full preserved route set is still reachable: primary + secondary = all original routes.
+    // Task 24: the retired entry points are not offered anywhere in the shell.
+    for (const retired of RETIRED_ENTRY_POINTS) {
+      expect(group.querySelector(`a[href="${retired.href}"]`)).toBeNull();
+      expect(screen.queryByRole("link", { name: retired.label })).not.toBeInTheDocument();
+    }
+    // Platform-wide: primary + secondary is every live workspace route.
     expect(PRIMARY_NAV_LINKS.length + SECONDARY_NAV_LINKS.length).toBe(NAV_LINKS.length + 1); // +1: /profile
   });
 
@@ -106,5 +111,19 @@ describe("AppShell (Task 14 reduced navigation)", () => {
 
     expect(screen.queryByLabelText("Mobile")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open navigation" })).toHaveFocus();
+  });
+
+  it("closes the More tools disclosure with Escape, keeping it keyboard-operable (Task 24 review)", async () => {
+    renderShell();
+    expect((await screen.findAllByText("Mock mode")).length).toBeGreaterThanOrEqual(1);
+    const toggle = screen.getAllByRole("button", { name: /More tools/ })[0];
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByRole("group", { name: "More tools" }).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("group", { name: "More tools" })).not.toBeInTheDocument();
   });
 });
