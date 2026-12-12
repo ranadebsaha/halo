@@ -708,3 +708,26 @@ export function saveActionEngagement(
 export function clearActionEngagement(actionId: string): Promise<void> {
   return del(`/api/development/actions/${actionId}/engagement`);
 }
+
+// Task 20: unified activity feed (derived server-side) plus dismissal of a
+// derived profile-update suggestion. There is no endpoint that applies a
+// suggestion to the profile: the user edits their profile themselves.
+
+import type { ActivityFeed } from "./activity";
+
+export function getActivity(): Promise<ActivityFeed> {
+  return get<ActivityFeed>("/api/activity");
+}
+
+export function dismissProfileSuggestion(
+  suggestionId: string
+): Promise<{ suggestion_id: string; created_at: string }> {
+  return post<Record<string, never>, { suggestion_id: string; created_at: string }>(
+    `/api/activity/suggestions/${encodeURIComponent(suggestionId)}/dismiss`,
+    {}
+  );
+}
+
+export function restoreProfileSuggestion(suggestionId: string): Promise<void> {
+  return del(`/api/activity/suggestions/${encodeURIComponent(suggestionId)}/dismiss`);
+}

@@ -852,6 +852,36 @@ class Repository:
             )
         return cur.rowcount > 0
 
+    def dismiss_profile_suggestion(self, user_id: int, suggestion_id: str) -> dict:
+        """Record the user's explicit dismissal of one derived suggestion."""
+        with self.conn:
+            self.conn.execute(
+                """INSERT INTO profile_suggestion_dismissals (user_id, suggestion_id, created_at)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT (user_id, suggestion_id) DO NOTHING""",
+                (user_id, suggestion_id, _now()),
+            )
+        row = self.conn.execute(
+            "SELECT * FROM profile_suggestion_dismissals WHERE user_id = ? AND suggestion_id = ?",
+            (user_id, suggestion_id),
+        ).fetchone()
+        assert row is not None
+        return _row_to_dict(row)
+
+    def list_profile_suggestion_dismissals(self, user_id: int) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM profile_suggestion_dismissals WHERE user_id = ? ORDER BY id",
+            (user_id,),
+        )]
+
+    def restore_profile_suggestion(self, user_id: int, suggestion_id: str) -> bool:
+        with self.conn:
+            cur = self.conn.execute(
+                "DELETE FROM profile_suggestion_dismissals WHERE user_id = ? AND suggestion_id = ?",
+                (user_id, suggestion_id),
+            )
+        return cur.rowcount > 0
+
     def delete_scoped(self, table: str, user_id: int, record_id: int) -> bool:
         if table not in _DELETABLE_TABLES:
             raise ValueError(f"table not deletable: {table}")
@@ -913,6 +943,7 @@ _DELETABLE_TABLES = frozenset(
         "extraction_drafts",
         "diagnostic_sessions",
         "development_action_engagements",
+        "profile_suggestion_dismissals",
     }
 )
 
@@ -956,4 +987,5 @@ _CAREER_PROFILE_TABLES = (
     "social_drafts",
     "diagnostic_sessions",
     "development_action_engagements",
+    "profile_suggestion_dismissals",
 )

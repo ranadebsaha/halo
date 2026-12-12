@@ -431,6 +431,21 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         );
         """,
     ),
+    (
+        13,
+        "Task 20 unified activity: user-scoped dismissals for derived profile-update suggestions. "
+        "Suggestions themselves are derived from persisted evidence, never stored, so only the "
+        "user's explicit dismissal is recorded.",
+        """
+        CREATE TABLE IF NOT EXISTS profile_suggestion_dismissals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            suggestion_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (user_id, suggestion_id)
+        );
+        """,
+    ),
 ]
 
 

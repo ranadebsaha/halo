@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 
-import { Activity, Trash2 } from "lucide-react";
+import Link from "next/link";
+
+import { Activity, History, Lightbulb, Trash2 } from "lucide-react";
 
 import SectionShell from "@/components/SectionShell";
 
@@ -17,11 +19,15 @@ import StatusChip from "@/components/ui/StatusChip";
 import {
   addApplication,
   deleteApplication,
+  dismissProfileSuggestion,
+  getActivity,
   listApplications,
   updateApplicationStatus,
 } from "@/lib/api";
 
 import type { ApplicationRecord, ApplicationStatus } from "@/lib/api";
+
+import { formatWhen, type ActivityFeed } from "@/lib/activity";
 
 const STATUSES: { value: ApplicationStatus; label: string; tone: "positive" | "warning" | "neutral" }[] = [
   { value: "applied", label: "Applied", tone: "neutral" },
@@ -62,6 +68,39 @@ export default function ActivityTrackerPage() {
   const [confirmId, setConfirmId] = useState<number | null>(null);
   const [statusBusyId, setStatusBusyId] = useState<number | null>(null);
 
+  // Task 20: the derived history and suggestions load alongside the tracker.
+  // Their failure is reported in their own cards and never blocks the tracker.
+  const [feed, setFeed] = useState<ActivityFeed | null>(null);
+  const [feedLoading, setFeedLoading] = useState(true);
+  const [feedError, setFeedError] = useState<string | null>(null);
+  const [dismissingId, setDismissingId] = useState<string | null>(null);
+  const [suggestionError, setSuggestionError] = useState<string | null>(null);
+
+  async function loadFeed() {
+    try {
+      const next = await getActivity();
+      setFeed(next);
+      setFeedError(null);
+    } catch (err) {
+      setFeedError(err instanceof Error ? err.message : "Could not load your activity history.");
+    } finally {
+      setFeedLoading(false);
+    }
+  }
+
+  async function onDismissSuggestion(suggestionId: string) {
+    setSuggestionError(null);
+    setDismissingId(suggestionId);
+    try {
+      await dismissProfileSuggestion(suggestionId);
+      await loadFeed();
+    } catch (err) {
+      setSuggestionError(err instanceof Error ? err.message : "Could not dismiss that suggestion.");
+    } finally {
+      setDismissingId(null);
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
     async function load() {
@@ -79,6 +118,10 @@ export default function ActivityTrackerPage() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    void loadFeed();
   }, []);
 
   async function onAdd(event: React.FormEvent) {
@@ -305,6 +348,126 @@ export default function ActivityTrackerPage() {
               );
             })}
           </ul>
+        )}
+      </Card>
+
+      <Card aria-label="Career activity history">
+        <div className="flex items-center gap-2">
+          <History size={18} aria-hidden className="text-teal-700" />
+          <h2 className="text-base font-semibold text-ink">Career activity history</h2>
+        </div>
+        <p className="mt-1 text-xs text-slate-500">
+          Everything below is derived from records you saved: diagnostics, applications, roadmap actions,
+          tracked learning and events, and profile reviews. Newest first.
+        </p>
+        {feedLoading ? (
+          <p className="mt-3 text-sm text-slate-500">Loading your history…</p>
+        ) : feedError ? (
+          <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            {feedError}
+          </p>
+        ) : !feed || feed.entries.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">
+            No recorded history yet. Add an application above, run a diagnostic, or track an action and it
+            appears here.
+          </p>
+        ) : (
+          <>
+            <ul className="mt-3 flex flex-col gap-2" aria-label="Activity history list">
+              {feed.entries.map((entry) => (
+                <li key={entry.id} className="rounded-lg border border-slate-200 bg-paper px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusChip tone="neutral">{entry.kind_label}</StatusChip>
+                    <span className="text-xs text-slate-500">{formatWhen(entry.occurred_at)}</span>
+                  </div>
+                  <p className="mt-1 text-sm font-medium text-ink">{entry.title}</p>
+                  <p className="mt-0.5 text-xs text-slate-600">{entry.detail}</p>
+                  <p className="mt-1 flex flex-wrap items-center gap-3 text-xs">
+                    <Link
+                      href={entry.href}
+                      className="font-medium text-teal-700 underline hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                    >
+                      Open the workflow
+                    </Link>
+                    {entry.source_url && entry.source_title && (
+                      <a
+                        href={entry.source_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium text-teal-700 underline hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                      >
+                        {entry.source_title}
+                      </a>
+                    )}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            {feed.timeline_total > feed.entries.length && (
+              <p className="mt-2 text-xs text-slate-500">
+                Showing the newest {feed.entries.length} of {feed.timeline_total} recorded entries.
+              </p>
+            )}
+          </>
+        )}
+      </Card>
+
+      <Card aria-label="Profile update suggestions">
+        <div className="flex items-center gap-2">
+          <Lightbulb size={18} aria-hidden className="text-teal-700" />
+          <h2 className="text-base font-semibold text-ink">Profile update suggestions</h2>
+        </div>
+        {feedLoading ? (
+          <p className="mt-2 text-sm text-slate-500">Loading suggestions…</p>
+        ) : feedError ? (
+          <p className="mt-2 text-sm text-slate-500">Suggestions need your activity history to load.</p>
+        ) : !feed || feed.suggestions.length === 0 ? (
+          <p className="mt-2 text-sm text-slate-500">
+            Nothing to suggest right now. Finishing a tracked action or a roadmap step creates a suggestion
+            here.
+          </p>
+        ) : (
+          <ul className="mt-3 flex flex-col gap-2" aria-label="Profile update suggestions list">
+            {feed.suggestions.map((suggestion) => (
+              <li key={suggestion.id} className="rounded-lg border border-slate-200 bg-paper px-3 py-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusChip tone="warning">{suggestion.field_label}</StatusChip>
+                  <span className="text-xs text-slate-500">{formatWhen(suggestion.occurred_at)}</span>
+                </div>
+                <p className="mt-1 text-sm font-medium text-ink">{suggestion.proposed_value}</p>
+                <p className="mt-0.5 text-xs text-slate-600">{suggestion.evidence}</p>
+                <p className="mt-0.5 text-xs text-slate-500">{suggestion.reason}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Link
+                    href="/profile"
+                    className="inline-flex min-h-11 items-center text-sm font-medium text-teal-700 underline hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                  >
+                    Review in profile editor
+                  </Link>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    aria-label={`Dismiss suggestion ${suggestion.proposed_value}`}
+                    disabled={dismissingId === suggestion.id}
+                    onClick={() => void onDismissSuggestion(suggestion.id)}
+                  >
+                    {dismissingId === suggestion.id ? "Dismissing…" : "Dismiss"}
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {feed && (
+          <p className="mt-3 text-xs text-slate-500">
+            {feed.suggestions_note}
+            {feed.suggestions_dismissed > 0 ? ` ${feed.suggestions_dismissed} dismissed.` : ""}
+          </p>
+        )}
+        {suggestionError && (
+          <p role="alert" className="mt-2 text-sm text-red-600">
+            {suggestionError}
+          </p>
         )}
       </Card>
     </SectionShell>
