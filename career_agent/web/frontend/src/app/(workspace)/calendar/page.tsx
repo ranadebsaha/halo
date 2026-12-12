@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 
-import { CalendarDays, ExternalLink, Trash2 } from "lucide-react";
+import Link from "next/link";
+
+import { CalendarDays, ChevronLeft, ChevronRight, ExternalLink, ListChecks, Trash2 } from "lucide-react";
 
 import SectionShell from "@/components/SectionShell";
 
@@ -20,6 +22,7 @@ import {
   addEvent,
   createCalendar,
   deleteEvent,
+  getCalendarWorkspace,
   icsDownloadUrl,
   icsUrlForEvent,
   listEvents,
@@ -27,6 +30,15 @@ import {
 } from "@/lib/api";
 
 import type { CalendarResponse } from "@/lib/types";
+
+import {
+  CALENDAR_VIEWS,
+  WEEKDAY_LABELS,
+  dayFromTimestamp,
+  timeFromTimestamp,
+  type CalendarView,
+  type CalendarWorkspace,
+} from "@/lib/calendarWorkspace";
 
 import type { EventRecord, SourceRecord } from "@/lib/api";
 
@@ -56,6 +68,30 @@ export default function CalendarPage() {
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmEventId, setConfirmEventId] = useState<number | null>(null);
+
+  // Task 23: the workspace views are a separate, authenticated read. A failure
+  // here is reported in its own card and never blocks the event editor.
+  const [workspace, setWorkspace] = useState<CalendarWorkspace | null>(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState(true);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [view, setView] = useState<CalendarView>("month");
+  const [month, setMonth] = useState<string | undefined>(undefined);
+
+  async function loadWorkspace(monthValue: string | undefined) {
+    try {
+      const next = await getCalendarWorkspace(monthValue);
+      setWorkspace(next);
+      setWorkspaceError(null);
+    } catch (err) {
+      setWorkspaceError(err instanceof Error ? err.message : "Could not load your calendar workspace.");
+    } finally {
+      setWorkspaceLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadWorkspace(month);
+  }, [month]);
 
   useEffect(() => {
     let cancelled = false;
@@ -108,6 +144,7 @@ export default function CalendarPage() {
         source_id: eventSourceId || null,
       });
       setEvents(await listEvents());
+      await loadWorkspace(month);
       setSaved(true);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Could not save the event.");
@@ -121,6 +158,7 @@ export default function CalendarPage() {
     try {
       await deleteEvent(id);
       setEvents(await listEvents());
+      await loadWorkspace(month);
       setConfirmEventId(null);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Could not remove the event.");
@@ -270,6 +308,279 @@ export default function CalendarPage() {
           )}
         </Card>
       </div>
+
+      <Card aria-label="Calendar workspace" className="flex flex-col gap-4 lg:col-span-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CalendarDays size={18} aria-hidden className="text-teal-700" />
+            <h2 className="text-base font-semibold text-ink">Calendar workspace</h2>
+          </div>
+          <div role="group" aria-label="Calendar view" className="flex flex-wrap items-center gap-2">
+            {CALENDAR_VIEWS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={view === option.value}
+                onClick={() => setView(option.value)}
+                className={`min-h-11 rounded-lg border px-3 text-sm font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                  view === option.value
+                    ? "border-teal-600 bg-teal-600 text-white"
+                    : "border-slate-300 bg-card text-ink hover:bg-slate-50"
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {workspaceLoading ? (
+          <p className="text-sm text-slate-500">Loading your calendar…</p>
+        ) : workspaceError ? (
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            {workspaceError}
+          </p>
+        ) : !workspace ? null : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-label="Previous month"
+                onClick={() => setMonth(workspace.month.previous)}
+                className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-300 bg-card text-ink transition-colors duration-150 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+              >
+                <ChevronLeft size={16} aria-hidden />
+              </button>
+              <p aria-label="Displayed month" className="min-w-36 text-sm font-semibold text-ink">
+                {workspace.month.label}
+              </p>
+              <button
+                type="button"
+                aria-label="Next month"
+                onClick={() => setMonth(workspace.month.next)}
+                className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-300 bg-card text-ink transition-colors duration-150 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+              >
+                <ChevronRight size={16} aria-hidden />
+              </button>
+              <select
+                aria-label="Jump to a recorded month"
+                className="min-h-11 rounded-lg border border-slate-300 bg-card px-2 text-sm text-ink focus:border-teal-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/30"
+                value={workspace.month.value}
+                onChange={(event) => setMonth(event.target.value)}
+              >
+                {workspace.months.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+              <StatusChip tone="neutral">{workspace.counts.events_in_month} in this month</StatusChip>
+              <StatusChip tone="neutral">{workspace.counts.upcoming} upcoming</StatusChip>
+            </div>
+
+            {view === "month" && (
+              <div className="overflow-x-auto">
+                <table
+                  aria-label={`${workspace.month.label} calendar`}
+                  className="w-full table-fixed border-collapse text-left"
+                >
+                  <thead>
+                    <tr>
+                      {WEEKDAY_LABELS.map((label) => (
+                        <th
+                          key={label}
+                          scope="col"
+                          className="border border-slate-200 bg-paper px-2 py-1 text-xs font-semibold text-slate-500"
+                        >
+                          {label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Array.from({ length: 6 }, (_, week) => (
+                      <tr key={`week-${week}`}>
+                        {workspace.month.grid.slice(week * 7, week * 7 + 7).map((cell) => {
+                          const dayEvents = workspace.events_in_month.filter((entry) => entry.day === cell.date);
+                          return (
+                            <td
+                              key={cell.date}
+                              className={`h-16 border border-slate-200 px-2 py-2 align-top ${
+                                cell.in_month ? "bg-card" : "bg-slate-50 text-slate-400"
+                              }`}
+                            >
+                              <span className="block text-xs font-semibold">{cell.day}</span>
+                              <ul className="mt-1 flex flex-col gap-0.5">
+                                {dayEvents.map((entry) => (
+                                  <li key={entry.id} className="truncate text-[11px] text-ink" title={entry.title}>
+                                    {entry.title}
+                                  </li>
+                                ))}
+                              </ul>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {view === "agenda" &&
+              (workspace.agenda.length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  Nothing upcoming. Save an event and it appears here in date order.
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-2" aria-label="Agenda events">
+                  {workspace.agenda.map((entry) => (
+                    <li
+                      key={`${entry.id}-${entry.start}`}
+                      className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-paper px-3 py-2"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-ink">{entry.title}</span>
+                        <span className="mt-0.5 block text-xs text-slate-500">
+                          {dayFromTimestamp(entry.start)}
+                          {timeFromTimestamp(entry.start) ? ` · ${timeFromTimestamp(entry.start)}` : ""}
+                          {entry.location ? ` · ${entry.location}` : ""}
+                        </span>
+                      </span>
+                      {entry.source_url && entry.source_title && (
+                        <a
+                          href={entry.source_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-teal-700 underline hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                        >
+                          {entry.source_title}
+                          <ExternalLink size={12} aria-hidden />
+                        </a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ))}
+
+            {view === "history" &&
+              (workspace.history.length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  No recorded history yet. Completed actions, held events, and finished diagnostics appear
+                  here.
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-2" aria-label="Completion history">
+                  {workspace.history.map((entry) => (
+                    <li key={entry.id} className="rounded-lg border border-slate-200 bg-paper px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusChip tone="neutral">
+                          {entry.kind === "event"
+                            ? "Event held"
+                            : entry.kind === "roadmap_completion"
+                              ? "Roadmap"
+                              : entry.kind === "action_completion"
+                                ? "Tracked action"
+                                : "Diagnostic"}
+                        </StatusChip>
+                        <span className="text-xs text-slate-500">{dayFromTimestamp(entry.occurred_at)}</span>
+                      </div>
+                      <p className="mt-1 text-sm font-medium text-ink">{entry.title}</p>
+                      <p className="mt-0.5 text-xs text-slate-600">{entry.detail}</p>
+                      <p className="mt-1 flex flex-wrap items-center gap-3 text-xs">
+                        <Link
+                          href={entry.href}
+                          className="font-medium text-teal-700 underline hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                        >
+                          Open the workflow
+                        </Link>
+                        {entry.source_url && entry.source_title && (
+                          <a
+                            href={entry.source_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-medium text-teal-700 underline hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                          >
+                            {entry.source_title}
+                          </a>
+                        )}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              ))}
+
+            {view === "month" && workspace.unscheduled.length > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                <p className="text-xs font-semibold text-amber-900">Not placed on a day</p>
+                <ul className="mt-1 flex flex-col gap-1" aria-label="Events without a readable date">
+                  {workspace.unscheduled.map((entry) => (
+                    <li key={entry.id} className="text-xs text-amber-900">
+                      {entry.title} — {entry.note}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-1 text-xs text-slate-500">
+              <p>{workspace.notes.dates}</p>
+              <p>
+                {workspace.notes.clock} {workspace.notes.sync}
+              </p>
+            </div>
+          </>
+        )}
+      </Card>
+
+      <Card aria-label="Learning plans" className="flex flex-col gap-3 lg:col-span-2">
+        <div className="flex items-center gap-2">
+          <ListChecks size={18} aria-hidden className="text-teal-700" />
+          <h2 className="text-base font-semibold text-ink">Learning plans</h2>
+        </div>
+        {workspaceLoading ? (
+          <p className="text-sm text-slate-500">Loading your plans…</p>
+        ) : !workspace || workspace.learning_plans.length === 0 ? (
+          <p className="text-sm text-slate-500">
+            No open plans. Roadmap actions and tracked learning you have not finished appear here.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-2" aria-label="Learning plans list">
+            {workspace.learning_plans.map((plan) => (
+              <li
+                key={`${plan.kind}-${plan.id}`}
+                className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-paper px-3 py-2"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium text-ink">{plan.title}</span>
+                  <span className="mt-0.5 block text-xs text-slate-500">
+                    {plan.state_label} · {plan.note}
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  {plan.source_url && plan.source_title && (
+                    <a
+                      href={plan.source_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-teal-700 underline hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                    >
+                      {plan.source_title}
+                      <ExternalLink size={12} aria-hidden />
+                    </a>
+                  )}
+                  <Link
+                    href={plan.href}
+                    className="inline-flex min-h-11 items-center text-sm font-medium text-teal-700 underline hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                  >
+                    Open
+                  </Link>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       <Card aria-label="Saved events">
         <div className="flex items-center gap-2">

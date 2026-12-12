@@ -745,3 +745,13 @@ export function getAssistantContext(): Promise<AssistantContext> {
 export function assistantChat(body: { messages: ChatMessage[] }): Promise<AssistantChatResponse> {
   return post<{ messages: ChatMessage[] }, AssistantChatResponse>("/api/assistant/chat", body);
 }
+
+// Task 23: authenticated calendar workspace read (month grid, agenda, learning
+// plans, completion history). Derived server-side from recorded dates only.
+
+import type { CalendarWorkspace } from "./calendarWorkspace";
+
+export function getCalendarWorkspace(month?: string): Promise<CalendarWorkspace> {
+  const suffix = month ? `?month=${encodeURIComponent(month)}` : "";
+  return get<CalendarWorkspace>(`/api/calendar/workspace${suffix}`);
+}

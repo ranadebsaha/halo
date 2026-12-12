@@ -149,3 +149,210 @@ describe("CalendarPage (Task 10 editor + saved events)", () => {
     expect(await screen.findByText(/no events saved yet/i)).toBeInTheDocument();
   });
 });
+
+interface GridCell {
+  date: string;
+  day: number;
+  in_month: boolean;
+}
+
+function makeGrid(): GridCell[] {
+  const cells: GridCell[] = [];
+  for (let day = 1; day <= 31; day += 1) {
+    cells.push({ date: `2026-12-${String(day).padStart(2, "0")}`, day, in_month: true });
+  }
+  for (let day = 1; day <= 11; day += 1) {
+    cells.push({ date: `2027-01-${String(day).padStart(2, "0")}`, day, in_month: false });
+  }
+  return cells;
+}
+
+const WORKSPACE_EVENT = {
+  kind: "event" as const,
+  id: 5,
+  title: "Info session",
+  start: "2026-12-12T17:00",
+  end: "2026-12-12T18:00",
+  day: "2026-12-12",
+  location: "Online",
+  source_title: "Info session page",
+  source_url: "https://example.com/info",
+};
+
+function makeWorkspace(overrides: Record<string, unknown> = {}) {
+  return {
+    month: {
+      value: "2026-12",
+      label: "December 2026",
+      days_in_month: 31,
+      grid: makeGrid(),
+      previous: "2026-11",
+      next: "2027-01",
+    },
+    months: ["2026-12"],
+    events_in_month: [WORKSPACE_EVENT],
+    agenda: [WORKSPACE_EVENT],
+    learning_plans: [
+      {
+        kind: "roadmap" as const,
+        id: 7,
+        title: "Finish DSA set",
+        state: "open",
+        state_label: "Open roadmap action",
+        href: "/roadmap",
+        source_title: "DSA set",
+        source_url: "https://example.com/dsa",
+        due: null,
+        note: "No due date recorded.",
+      },
+    ],
+    history: [
+      {
+        kind: "roadmap_completion" as const,
+        id: "roadmap-3",
+        title: "Ship a small API",
+        detail: "Roadmap action completed",
+        occurred_at: "2026-12-10T09:00:00+00:00",
+        href: "/roadmap",
+        source_title: null,
+        source_url: null,
+      },
+    ],
+    unscheduled: [],
+    counts: {
+      events_total: 1,
+      events_in_month: 1,
+      upcoming: 1,
+      learning_plans: 1,
+      history: 1,
+      unscheduled: 0,
+    },
+    notes: {
+      clock: "Upcoming and past are split against the current UTC time.",
+      dates: "Only dates you recorded are shown. Actions without a recorded date are listed as plans, never given a deadline.",
+      sync: "Google Calendar sync is not connected. Downloading an .ics file is the only export.",
+    },
+    mock: true,
+    ...overrides,
+  };
+}
+
+function makeWorkspaceFetch(options: { failWorkspace?: boolean; workspace?: ReturnType<typeof makeWorkspace> } = {}) {
+  const calls: { url: string; method: string }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      const method = init?.method ?? "GET";
+      calls.push({ url: u, method });
+      const json = (body: unknown, ok = true, status = 200) =>
+        Promise.resolve({ ok, status, json: () => Promise.resolve(body) } as Response);
+      if (u.includes("/api/calendar/workspace")) {
+        if (options.failWorkspace) return json({ detail: "workspace unavailable" }, false, 500);
+        return json(options.workspace ?? makeWorkspace());
+      }
+      if (u.includes("/api/records/sources")) return json([]);
+      if (u.includes("/api/records/events")) return json([]);
+      return json({ detail: "not found" }, false, 404);
+    })
+  );
+  return { calls };
+}
+
+describe("Calendar workspace (Task 23)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("renders the month grid with the recorded event on its own day and the honest notes", async () => {
+    makeWorkspaceFetch();
+    render(<CalendarPage />);
+    const table = await screen.findByRole("table", { name: "December 2026 calendar" });
+    expect(table).toHaveTextContent("Mon");
+    expect(table).toHaveTextContent("Sun");
+    expect(table).toHaveTextContent("Info session");
+    expect(screen.getByLabelText("Displayed month")).toHaveTextContent("December 2026");
+    expect(screen.getByText("1 in this month")).toBeInTheDocument();
+    // recorded dates only, no invented deadline, and no sync claim
+    expect(screen.getByText(/never given a deadline/i)).toBeInTheDocument();
+    expect(screen.getByText(/Google Calendar sync is not connected/i)).toBeInTheDocument();
+  });
+
+  it("switches between month, agenda, and history views with aria-pressed toggles", async () => {
+    makeWorkspaceFetch();
+    render(<CalendarPage />);
+    await screen.findByRole("table", { name: "December 2026 calendar" });
+
+    const agendaToggle = screen.getByRole("button", { name: "Agenda" });
+    expect(agendaToggle).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(agendaToggle);
+    expect(agendaToggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("list", { name: "Agenda events" })).toHaveTextContent("Info session");
+    expect(screen.queryByRole("table", { name: "December 2026 calendar" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "History" }));
+    const history = screen.getByRole("list", { name: "Completion history" });
+    expect(history).toHaveTextContent("Ship a small API");
+    expect(history).toHaveTextContent("2026-12-10");
+    expect(history).toHaveTextContent("Roadmap");
+
+    await userEvent.click(screen.getByRole("button", { name: "Month" }));
+    expect(await screen.findByRole("table", { name: "December 2026 calendar" })).toBeInTheDocument();
+  });
+
+  it("navigates months with previous, next, and the recorded-month jump", async () => {
+    const { calls } = makeWorkspaceFetch();
+    render(<CalendarPage />);
+    await screen.findByRole("table", { name: "December 2026 calendar" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Next month" }));
+    await waitFor(() => expect(calls.some((call) => call.url.includes("month=2027-01"))).toBe(true));
+
+    await userEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    await waitFor(() => expect(calls.filter((call) => call.url.includes("workspace")).length).toBeGreaterThanOrEqual(3));
+
+    await userEvent.selectOptions(screen.getByLabelText("Jump to a recorded month"), "2026-12");
+    await waitFor(() => expect(calls.some((call) => call.url.includes("month=2026-12"))).toBe(true));
+  });
+
+  it("lists open learning plans with an explicit no-due-date note and their source", async () => {
+    makeWorkspaceFetch();
+    render(<CalendarPage />);
+    const plans = await screen.findByRole("list", { name: "Learning plans list" });
+    expect(plans).toHaveTextContent("Finish DSA set");
+    expect(plans).toHaveTextContent("Open roadmap action");
+    expect(plans).toHaveTextContent("No due date recorded.");
+    expect(screen.getByRole("link", { name: /DSA set/ })).toHaveAttribute("href", "https://example.com/dsa");
+    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/roadmap");
+  });
+
+  it("reports events it cannot place on a day instead of guessing", async () => {
+    makeWorkspaceFetch({
+      workspace: makeWorkspace({
+        events_in_month: [],
+        agenda: [],
+        unscheduled: [
+          {
+            kind: "event",
+            id: 9,
+            title: "Vague meetup",
+            start: "sometime in spring",
+            end: "later",
+            note: "The stored start time could not be read as an ISO date, so this event is not placed on a day.",
+          },
+        ],
+      }),
+    });
+    render(<CalendarPage />);
+    expect(await screen.findByText(/could not be read as an ISO date/)).toBeInTheDocument();
+  });
+
+  it("keeps the event editor usable when the workspace read fails", async () => {
+    makeWorkspaceFetch({ failWorkspace: true });
+    render(<CalendarPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("workspace unavailable");
+    // the editor is still there
+    expect(screen.getByLabelText("Title")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Build calendar payload" })).toBeInTheDocument();
+  });
+});
