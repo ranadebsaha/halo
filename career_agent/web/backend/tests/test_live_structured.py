@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
+from tests.conftest import configure_session, sign_in
+
 CTX = (
     "JD requires DSA and team projects. Practice source: https://practice.example.com/dsa. "
     "Playlist: https://videos.example.com/playlist. NPTEL: https://nptel.example.com/course."
@@ -76,13 +78,15 @@ class _FakeResponse:
 
 
 @pytest.fixture()
-def live_client(monkeypatch):
-    """Mock mode off with a configured (stubbed) private endpoint."""
-    monkeypatch.setenv("CAREER_AGENT_MOCK", "false")
+def live_client(tmp_path, monkeypatch):
+    """Mock mode off with a configured (stubbed) endpoint, signed in."""
+    configure_session(tmp_path, monkeypatch, mock=False)
     monkeypatch.setenv("MODEL_BASE_URL", "http://model.test")
     monkeypatch.setenv("MODEL_NAME", "test-model")
     monkeypatch.delenv("MODEL_API_KEY", raising=False)
-    return TestClient(app, raise_server_exceptions=False)
+    client = TestClient(app, raise_server_exceptions=False)
+    sign_in(client)
+    return client
 
 
 def install_model(monkeypatch, content: str) -> dict:
@@ -280,7 +284,7 @@ def test_provider_transport_failure_returns_502(live_client, monkeypatch):
     assert "Private model request failed" in response.json()["detail"]
 
 
-def test_mock_mode_never_contacts_a_provider(client, monkeypatch):
+def test_mock_mode_never_contacts_a_provider(signed_in_client, monkeypatch):
     def forbidden_post(*args, **kwargs):
         raise AssertionError("provider contacted while mock mode is on")
 
@@ -294,6 +298,6 @@ def test_mock_mode_never_contacts_a_provider(client, monkeypatch):
         ("/api/posts/draft", POSTS_PAYLOAD),
         ("/api/roadmap/suggest", ROADMAP_PAYLOAD),
     ):
-        response = client.post(path, json=payload)
+        response = signed_in_client.post(path, json=payload)
         assert response.status_code == 200, (path, response.text)
         assert response.json()["mock"] is True

@@ -9,10 +9,10 @@ CHAT_PAYLOAD = {
 }
 
 
-def test_chat_contract_for_every_task(client):
+def test_chat_contract_for_every_task(signed_in_client):
     for task in Task:
         payload = {**CHAT_PAYLOAD, "task": task.value}
-        response = client.post("/api/chat", json=payload)
+        response = signed_in_client.post("/api/chat", json=payload)
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["task"] == task.value
@@ -20,9 +20,9 @@ def test_chat_contract_for_every_task(client):
         assert isinstance(body["reply"], str) and body["reply"]
 
 
-def test_chat_replies_are_deterministic(client):
-    first = client.post("/api/chat", json=CHAT_PAYLOAD).json()["reply"]
-    second = client.post("/api/chat", json=CHAT_PAYLOAD).json()["reply"]
+def test_chat_replies_are_deterministic(signed_in_client):
+    first = signed_in_client.post("/api/chat", json=CHAT_PAYLOAD).json()["reply"]
+    second = signed_in_client.post("/api/chat", json=CHAT_PAYLOAD).json()["reply"]
     assert first == second
 
 
@@ -34,7 +34,7 @@ def test_chat_replies_are_deterministic(client):
         {"task": "not-a-task"},
     ],
 )
-def test_chat_rejects_invalid_payloads(client, override):
+def test_chat_rejects_invalid_payloads(signed_in_client, override):
     payload = {**CHAT_PAYLOAD, **override}
-    response = client.post("/api/chat", json=payload)
+    response = signed_in_client.post("/api/chat", json=payload)
     assert response.status_code == 422

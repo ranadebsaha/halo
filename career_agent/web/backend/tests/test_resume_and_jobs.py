@@ -10,8 +10,8 @@ JOBS_PAYLOAD = {
 }
 
 
-def test_resume_diagnose_contract(client):
-    response = client.post("/api/resume/diagnose", json=RESUME_PAYLOAD)
+def test_resume_diagnose_contract(signed_in_client):
+    response = signed_in_client.post("/api/resume/diagnose", json=RESUME_PAYLOAD)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["mock"] is True
@@ -19,13 +19,13 @@ def test_resume_diagnose_contract(client):
     assert all(isinstance(q, str) and q for q in body["questions"])
 
 
-def test_resume_diagnose_requires_source_context(client):
-    response = client.post("/api/resume/diagnose", json={**RESUME_PAYLOAD, "source_context": ""})
+def test_resume_diagnose_requires_source_context(signed_in_client):
+    response = signed_in_client.post("/api/resume/diagnose", json={**RESUME_PAYLOAD, "source_context": ""})
     assert response.status_code == 422
 
 
-def test_job_match_contract(client):
-    response = client.post("/api/jobs/match", json=JOBS_PAYLOAD)
+def test_job_match_contract(signed_in_client):
+    response = signed_in_client.post("/api/jobs/match", json=JOBS_PAYLOAD)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["mock"] is True
@@ -34,6 +34,6 @@ def test_job_match_contract(client):
         assert gap["skill"] and gap["evidence"]
 
 
-def test_job_match_requires_at_least_one_jd(client):
-    response = client.post("/api/jobs/match", json={**JOBS_PAYLOAD, "job_descriptions": []})
+def test_job_match_requires_at_least_one_jd(signed_in_client):
+    response = signed_in_client.post("/api/jobs/match", json={**JOBS_PAYLOAD, "job_descriptions": []})
     assert response.status_code == 422

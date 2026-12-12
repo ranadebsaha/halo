@@ -34,11 +34,18 @@ def sign_in(client: TestClient, email: str, name: str) -> None:
     assert client.post("/api/auth/mock-sign-in", json={"name": name, "email": email}).status_code == 200
 
 
+@pytest.fixture()
+def signed_client(client):
+    """The same client with a session: model routes require one (Task 24)."""
+    sign_in(client, "task10-routes@example.com", "Task Ten Routes")
+    return client
+
+
 # --- calendar editor: mock echoes the validated event; .ics stays validated ---
 
 
-def test_calendar_mock_echoes_entered_event(client):
-    response = client.post("/api/calendar", json={"event": EVENT, "source_context": "ctx"})
+def test_calendar_mock_echoes_entered_event(signed_client):
+    response = signed_client.post("/api/calendar", json={"event": EVENT, "source_context": "ctx"})
     assert response.status_code == 200
     body = response.json()
     assert body["mock"] is True
@@ -46,11 +53,11 @@ def test_calendar_mock_echoes_entered_event(client):
     assert "title=Hackathon" in body["ics_url"].replace("+", " ") or "title=" in body["ics_url"]
 
 
-def test_calendar_ics_still_validated(client):
+def test_calendar_ics_still_validated(signed_client):
     bad = {**EVENT, "reminder_minutes": -1}
-    assert client.post("/api/calendar", json={"event": bad, "source_context": "ctx"}).status_code == 422
-    assert client.get("/api/calendar/ics", params={"title": "x"}).status_code == 422
-    ok = client.get("/api/calendar/ics", params=EVENT)
+    assert signed_client.post("/api/calendar", json={"event": bad, "source_context": "ctx"}).status_code == 422
+    assert signed_client.get("/api/calendar/ics", params={"title": "x"}).status_code == 422
+    ok = signed_client.get("/api/calendar/ics", params=EVENT)
     assert ok.status_code == 200
     assert "SUMMARY:Hackathon" in ok.text and "TRIGGER:-PT60M" in ok.text
 
@@ -69,8 +76,8 @@ def test_calendar_ics_still_validated(client):
         ("We received your application and will review it.", "Applied", False),
     ],
 )
-def test_mail_triage_classification_and_checklist(client, message, expected_status, has_checklist):
-    response = client.post("/api/mail/triage", json={"message": message, "source_context": "ctx"})
+def test_mail_triage_classification_and_checklist(signed_client, message, expected_status, has_checklist):
+    response = signed_client.post("/api/mail/triage", json={"message": message, "source_context": "ctx"})
     assert response.status_code == 200
     body = response.json()
     assert body["mock"] is True

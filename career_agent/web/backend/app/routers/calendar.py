@@ -14,8 +14,13 @@ from ..services.inference import generate_calendar_event
 router = APIRouter(prefix="/calendar", tags=["calendar"])
 
 
+# Both sample routes are stateless. `POST` spends provider budget in live mode,
+# so it requires a session (Task 24); `GET /ics` is a pure render of the caller's
+# own query parameters — no stored record, no provider — and stays public so a
+# download link keeps working after a session expires. The user-scoped reads are
+# /api/calendar/workspace and /api/records/events.
 @router.post("", response_model=CalendarResponse)
-def calendar(request: CalendarRequest) -> CalendarResponse:
+def calendar(request: CalendarRequest, user: dict = Depends(get_current_user)) -> CalendarResponse:
     # Mock mode echoes the candidate's own schema-validated event; live mode has the
     # model emit the strict calendar JSON, which is then schema-validated and
     # grounding-checked before the .ics URL is built from that same validated payload.

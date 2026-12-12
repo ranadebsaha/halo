@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
+from tests.conftest import sign_in
+
 SENTINEL_URL = "http://sentinel-endpoint.invalid"
 SENTINEL_MODEL = "sentinel-model-name"
 SENTINEL_KEY = "sentinel-secret-key-do-not-leak"
@@ -41,7 +43,11 @@ def make_client(monkeypatch, tmp_path, mock: bool) -> TestClient:
     monkeypatch.setenv("MODEL_BASE_URL", SENTINEL_URL)
     monkeypatch.setenv("MODEL_NAME", SENTINEL_MODEL)
     monkeypatch.setenv("MODEL_API_KEY", SENTINEL_KEY)
-    return TestClient(app, raise_server_exceptions=False)
+    client = TestClient(app, raise_server_exceptions=False)
+    # Model routes require a session (Task 24); the provider config must still
+    # never reach the response, signed in or not.
+    sign_in(client, "privacy-review@example.com", "Privacy Review")
+    return client
 
 
 def assert_no_sentinels(text: str) -> None:

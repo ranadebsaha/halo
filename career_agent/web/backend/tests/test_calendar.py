@@ -14,8 +14,8 @@ EVENT = {
 }
 
 
-def test_calendar_post_echoes_validated_event_and_ics_url(client):
-    response = client.post("/api/calendar", json={"event": EVENT, "source_context": "Hackathon mail in context."})
+def test_calendar_post_echoes_validated_event_and_ics_url(signed_in_client):
+    response = signed_in_client.post("/api/calendar", json={"event": EVENT, "source_context": "Hackathon mail in context."})
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["mock"] is True
@@ -26,8 +26,8 @@ def test_calendar_post_echoes_validated_event_and_ics_url(client):
     assert parse_qs(parsed.query)["title"] == [EVENT["title"]]
 
 
-def test_calendar_ics_download(client):
-    response = client.get("/api/calendar/ics", params=EVENT)
+def test_calendar_ics_download(signed_in_client):
+    response = signed_in_client.get("/api/calendar/ics", params=EVENT)
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/calendar")
     assert "attachment" in response.headers["content-disposition"]
@@ -53,9 +53,9 @@ def test_calendar_ics_escapes_special_characters():
     assert "Line one\\nLine two" in text
 
 
-def test_calendar_rejects_invalid_event(client):
+def test_calendar_rejects_invalid_event(signed_in_client):
     bad = {**EVENT, "reminder_minutes": -5}
-    response = client.post("/api/calendar", json={"event": bad, "source_context": "ctx"})
+    response = signed_in_client.post("/api/calendar", json={"event": bad, "source_context": "ctx"})
     assert response.status_code == 422
-    response = client.get("/api/calendar/ics", params={"title": "x"})
+    response = signed_in_client.get("/api/calendar/ics", params={"title": "x"})
     assert response.status_code == 422

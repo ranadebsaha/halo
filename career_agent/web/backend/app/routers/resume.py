@@ -22,8 +22,11 @@ from ..services.resume_extraction import process_resume_upload
 router = APIRouter(prefix="/resume", tags=["resume"])
 
 
+# A session is required even though the route reads no stored record: in live
+# mode it spends provider budget, and the Task 17 adaptive diagnostic is the
+# user-scoped path (Task 24).
 @router.post("/diagnose", response_model=ResumeDiagnoseResponse)
-def diagnose(request: ResumeDiagnoseRequest) -> ResumeDiagnoseResponse:
+def diagnose(request: ResumeDiagnoseRequest, user: dict = Depends(get_current_user)) -> ResumeDiagnoseResponse:
     if config.mock_mode():
         return mock_data.mock_resume_diagnose(mock=True)
     questions = generate_resume_questions(request.resume_text, request.target_role, request.source_context)

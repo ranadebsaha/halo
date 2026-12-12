@@ -5,15 +5,12 @@ list, so a new endpoint cannot ship without a session unless somebody adds it to
 `PUBLIC_ROUTES` with a reason, cannot answer a request for another user's
 records, and cannot reply to a bad request with a server error.
 
-`ANONYMOUS_PASSTHROUGHS` holds the Task 1-13 sample surface. Each entry is a
-route that answers from the request alone — it reads no stored record and returns
-no user data — and `test_an_anonymous_passthrough_answers_from_the_request_alone`
-pins that property, so "public because stateless" cannot quietly become "public
-because someone forgot the guard".
-
-The review's open finding, recorded in the roadmap: those passthroughs still call
-the model without a session, so closing them is a decision about the legacy API
-contract (the six model routes plus `/api/chat`), not a local edit.
+`PUBLIC_ROUTES` is now the health probe, the `.ics` renderer, and the OAuth
+handshake. The seven stateless model routes (`/api/chat` plus the six structured
+workflows) spend provider budget in live mode, so they require a session too:
+`test_the_legacy_passthroughs_now_require_a_session` pins the closure and
+`test_a_signed_in_caller_still_gets_the_legacy_answer` proves the workflows
+themselves are unchanged.
 """
 
 from __future__ import annotations
@@ -29,8 +26,12 @@ SECRET = "test-secret-0123456789abcdef0123456789"
 PROBE = "probe-7f3c9a"
 
 # Routes that intentionally answer without a session, with the reason each is safe.
-AUTH_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
+PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/health"): "liveness probe: exposes only status and mock",
+    ("GET", "/api/calendar/ics"): (
+        "pure render of the caller's own query parameters: reads no stored record, calls no provider, "
+        "so a download link keeps working when a session expires"
+    ),
     ("GET", "/api/auth/google/start"): "OAuth handshake: redirects to Google",
     ("GET", "/api/auth/google/callback"): "OAuth handshake: exchanges the code",
     ("POST", "/api/auth/sign-out"): "clears the caller's own session cookie",
@@ -38,8 +39,10 @@ AUTH_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/auth/mock-sign-out"): "test seam, 404 unless explicitly enabled",
 }
 
-# The stateless sample surface, with the request each route is exercised with.
-ANONYMOUS_PASSTHROUGHS: dict[tuple[str, str], dict] = {
+# The stateless model surface, with a valid request for each route. None of these
+# reads a stored record, but each spends provider budget in live mode, so Task 24
+# closed them to anonymous callers.
+LEGACY_STATELESS_ROUTES: dict[tuple[str, str], dict] = {
     ("POST", "/api/chat"): {
         "json": {
             "task": "career-guidance",
@@ -64,24 +67,11 @@ ANONYMOUS_PASSTHROUGHS: dict[tuple[str, str], dict] = {
             "source_context": "context",
         }
     },
-    ("GET", "/api/calendar/ics"): {
-        "params": {"title": "Prep session", "start": "2026-12-13T09:00:00", "end": "2026-12-13T10:00:00"}
-    },
     ("POST", "/api/mail/triage"): {"json": {"message": "mail message", "source_context": "context"}},
     ("POST", "/api/posts/draft"): {
         "json": {"status": "Selected/Offer/Winner", "details": "details", "source_context": "context"}
     },
     ("POST", "/api/roadmap/suggest"): {"json": {"goal": "goal", "source_context": "context"}},
-}
-
-PASSTHROUGH_REASON = (
-    "stateless sample surface: answers from the request alone, reads no stored record, "
-    "returns no user data (pinned by test_an_anonymous_passthrough_answers_from_the_request_alone)"
-)
-
-PUBLIC_ROUTES: dict[tuple[str, str], str] = {
-    **AUTH_PUBLIC_ROUTES,
-    **{entry: PASSTHROUGH_REASON for entry in ANONYMOUS_PASSTHROUGHS},
 }
 
 # Read endpoints that take no path parameter, so a second user's call can be
@@ -230,21 +220,36 @@ def test_anonymous_requests_are_refused_by_every_guarded_route(environment):
     assert failures == [], "Guarded routes did not answer 401 without a session: " + ", ".join(failures)
 
 
-@pytest.mark.parametrize("entry", sorted(ANONYMOUS_PASSTHROUGHS), ids=lambda entry: f"{entry[0]} {entry[1]}")
-def test_an_anonymous_passthrough_answers_from_the_request_alone(environment, entry):
-    """The reason these routes may stay public: a user's stored records cannot
-    change what they answer."""
-    unknown = TestClient(app)
-    known = TestClient(app)
-    sign_in(known, "ada@example.com", "Ada Lovelace")
-    seed_probe_records(known)
-
+@pytest.mark.parametrize("entry", sorted(LEGACY_STATELESS_ROUTES), ids=lambda entry: f"{entry[0]} {entry[1]}")
+def test_the_legacy_passthroughs_now_require_a_session(environment, entry):
+    """The Task 24 closure: these routes read no stored record, but in live mode
+    they spend provider budget, so an anonymous caller must not reach them."""
     method, path = entry
-    request_kwargs = ANONYMOUS_PASSTHROUGHS[entry]
-    anonymous = unknown.request(method, path, **request_kwargs)
-    signed_in = known.request(method, path, **request_kwargs)
+    response = TestClient(app).request(method, path, **LEGACY_STATELESS_ROUTES[entry])
+    assert response.status_code == 401, response.text
 
-    assert anonymous.status_code == 200, anonymous.text
+
+@pytest.mark.parametrize("entry", sorted(LEGACY_STATELESS_ROUTES), ids=lambda entry: f"{entry[0]} {entry[1]}")
+def test_a_signed_in_caller_still_gets_the_legacy_answer(environment, entry):
+    """And requiring a session changed nothing else about the workflow."""
+    client = TestClient(app)
+    sign_in(client, "ada@example.com", "Ada Lovelace")
+    seed_probe_records(client)
+    method, path = entry
+    response = client.request(method, path, **LEGACY_STATELESS_ROUTES[entry])
+    assert response.status_code == 200, response.text
+    assert PROBE not in response.text
+
+
+def test_the_public_ics_render_is_identical_with_or_without_a_session(environment):
+    """Why the renderer may stay public: its answer depends only on the query."""
+    client = TestClient(app)
+    sign_in(client, "ada@example.com", "Ada Lovelace")
+    seed_probe_records(client)
+    params = {"title": "Prep session", "start": "2026-12-13T09:00:00", "end": "2026-12-13T10:00:00"}
+    anonymous = TestClient(app).get("/api/calendar/ics", params=params)
+    signed_in = client.get("/api/calendar/ics", params=params)
+    assert anonymous.status_code == 200 and signed_in.status_code == 200
     assert anonymous.text == signed_in.text
     assert PROBE not in signed_in.text
 

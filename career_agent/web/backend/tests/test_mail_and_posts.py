@@ -12,8 +12,8 @@ POSTS_PAYLOAD = {
 }
 
 
-def test_mail_triage_contract(client):
-    response = client.post("/api/mail/triage", json=MAIL_PAYLOAD)
+def test_mail_triage_contract(signed_in_client):
+    response = signed_in_client.post("/api/mail/triage", json=MAIL_PAYLOAD)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["mock"] is True
@@ -22,13 +22,13 @@ def test_mail_triage_contract(client):
     assert body["checklist_48h"]
 
 
-def test_mail_triage_rejects_empty_message(client):
-    response = client.post("/api/mail/triage", json={**MAIL_PAYLOAD, "message": ""})
+def test_mail_triage_rejects_empty_message(signed_in_client):
+    response = signed_in_client.post("/api/mail/triage", json={**MAIL_PAYLOAD, "message": ""})
     assert response.status_code == 422
 
 
-def test_posts_draft_returns_distinct_platforms(client):
-    response = client.post("/api/posts/draft", json=POSTS_PAYLOAD)
+def test_posts_draft_returns_distinct_platforms(signed_in_client):
+    response = signed_in_client.post("/api/posts/draft", json=POSTS_PAYLOAD)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["mock"] is True
@@ -36,6 +36,6 @@ def test_posts_draft_returns_distinct_platforms(client):
     assert body["linkedin"] != body["x"]
 
 
-def test_posts_draft_rejects_non_selection_status(client):
-    response = client.post("/api/posts/draft", json={**POSTS_PAYLOAD, "status": "Rejected"})
+def test_posts_draft_rejects_non_selection_status(signed_in_client):
+    response = signed_in_client.post("/api/posts/draft", json={**POSTS_PAYLOAD, "status": "Rejected"})
     assert response.status_code == 422

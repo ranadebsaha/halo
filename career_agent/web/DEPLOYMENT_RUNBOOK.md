@@ -20,6 +20,11 @@ done and is not claimed here. It is a prerequisite check before any deployment d
   `openid email profile` only, approved local redirect `http://localhost:8000/api/auth/google/callback`,
   hash-only rotating sessions in an HttpOnly / SameSite=Lax / Path=/ cookie (`Secure` enforced
   off-localhost). The mock sign-in seam exists only with `CAREER_AGENT_ENABLE_MOCK_AUTH=true`.
+- Authorization: every `/api` route requires a session except the health probe, the OAuth
+  handshake, and `GET /api/calendar/ics` (a pure render of the query string, kept public so a
+  download link survives an expired session). The model routes refuse anonymous callers, so a
+  public deployment cannot be used to spend provider budget. `tests/test_task24.py` enforces the
+  inventory, the 401s, and cross-user isolation.
 - Model inference: mock mode by default; live mode reads `MODEL_BASE_URL` / `MODEL_NAME` /
   `MODEL_API_KEY` server-side at request time only. No provider setting is ever sent to the
   browser (regression-tested with sentinel values in `tests/test_privacy.py`).
