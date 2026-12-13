@@ -9,7 +9,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: google/gemma-4-26B-A4B
 - Category (optimization tracks): none, this is a post-training track
 - Reference row (optimization tracks): none
-- Best-use tracks: baseten, nebius, openrouter
+- Best-use tracks: baseten, nebius, openrouter, white-circle
 - Team lead: @ranadebsaha
 - Branch of the public fork that holds the final code: work
 
@@ -58,13 +58,13 @@ it disagrees with the held-out split, the fresh figure is the honest one for uns
 ## How to reproduce
 
 ```bash
-python career_agent/eval_agent.py --backend local --model ranadebsaha/career-agent-gemma4-stage1-7 \
-  --eval-file eval.jsonl --seeds 42 43 44 --batch-size 16 --max-new-tokens 1024 --dtype bfloat16 \
+python -c "from huggingface_hub import hf_hub_download; hf_hub_download(repo_id='ranadebsaha/career-opportunity-agent-data', repo_type='dataset', filename='eval.jsonl', revision='stage1-7-20261213-2201x229', local_dir='/tmp/career-agent-data')" && python career_agent/eval_agent.py --backend local --model ranadebsaha/career-agent-gemma4-stage1-7 \
+  --eval-file /tmp/career-agent-data/eval.jsonl --seeds 42 43 44 --batch-size 16 --max-new-tokens 1024 --dtype bfloat16 \
   --output-dir /tmp/career-agent-eval
 ```
 
 `eval.jsonl` is the 229-row held-out file of `ranadebsaha/career-opportunity-agent-data`, revision
-`stage1-7-20261213-2201x229`; `--model google/gemma-4-26B-A4B` gives the baseline column. One H200, and
+`stage1-7-20261213-2201x229`, fetched from the public Hub revision by the first half of the command (no token needed); `--model google/gemma-4-26B-A4B` gives the baseline column. One H200, and
 `run.minutes` 45 is one model over the three seeds, so the two columns are two runs of that command. Training is
 `bash career_agent/pipeline/jobs/submit_stage1_7_sft.sh --launch --dataset-revision
 stage1-7-20261213-2201x229` with `career_agent/pipeline/configs/sft_gemma4_stage1_7.yaml`.
