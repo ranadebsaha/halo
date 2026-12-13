@@ -10,6 +10,32 @@ body {
   @apply bg-paper font-sans text-ink antialiased;
 }
 
+/* Long unbroken values (ISO strings, URLs, file names, emails) must wrap
+   inside their card instead of pushing past it. Utilities such as
+   `truncate`/`whitespace-nowrap` live in a later layer and still win
+   where single-line clipping is intended. */
+@layer base {
+  p,
+  span,
+  dd,
+  dt,
+  li,
+  td,
+  th,
+  h1,
+  h2,
+  h3,
+  a {
+    overflow-wrap: break-word;
+  }
+
+  img,
+  svg,
+  video {
+    max-width: 100%;
+  }
+}
+
 ::selection {
   @apply bg-teal-600/20;
 }

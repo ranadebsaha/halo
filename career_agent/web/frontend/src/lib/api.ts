@@ -275,6 +275,18 @@ export function listOpportunities(): Promise<OpportunityRecord[]> {
   return get<OpportunityRecord[]>("/api/records/opportunities");
 }
 
+export function addOpportunity(body: {
+  title: string;
+  organization: string;
+  kind: string;
+  status: string;
+  url?: string;
+  date?: string;
+  note?: string;
+}): Promise<OpportunityRecord> {
+  return post<typeof body, OpportunityRecord>("/api/records/opportunities", body);
+}
+
 export interface EventRecord {
   id: number;
   title: string;
@@ -640,6 +652,89 @@ export function diagnoseResume(request: ResumeDiagnoseRequest): Promise<ResumeDi
 
 export function matchJobs(request: JobMatchRequest): Promise<JobMatchResponse> {
   return post<JobMatchRequest, JobMatchResponse>("/api/jobs/match", request);
+}
+
+export interface JobForYou {
+  id: number;
+  title: string;
+  organization: string;
+  kind: string;
+  status: string;
+  url: string;
+  date: string;
+  note: string;
+  source_title: string | null;
+  source_url: string | null;
+  matched_skills: string[];
+  matched_interests: string[];
+  matched_companies: string[];
+  score: number;
+}
+
+export interface JobSuggestion {
+  rank: number;
+  family: string;
+  why: string[];
+  evidence_gaps: string[];
+  matched_skills: string[];
+  skills_total: number;
+  match_percent: number;
+  session_id: number;
+}
+
+export interface JobsForYou {
+  basis: {
+    profile_reviewed: boolean;
+    resume_on_file: boolean;
+    resume_file_name: string | null;
+    experience_level: string | null;
+    skills: string[];
+    target_roles: string[];
+    target_companies: string[];
+    goal: string | null;
+  };
+  jobs: JobForYou[];
+  suggestions: JobSuggestion[];
+  note: string;
+  mock: boolean;
+}
+
+// Saved opportunities ordered server-side by the reviewed profile's own
+// skills and target roles; the browser never re-derives the ranking.
+export function getJobsForYou(): Promise<JobsForYou> {
+  return get<JobsForYou>("/api/jobs/for-you");
+}
+
+export interface DiscoveredJob {
+  title: string;
+  url: string;
+  snippet: string;
+  query: string;
+  organization: string;
+  published_date: string;
+  apply_kind: "email" | "company_career_page" | "job_board" | "posting_page";
+  apply_url: string;
+  apply_label: string;
+  source_host: string;
+  source_kind: "official" | "job_board" | "web";
+  matched_skills: string[];
+  missing_skills: string[];
+  skills_mentioned: number;
+  match_percent: number;
+}
+
+export interface JobDiscovery {
+  jobs: DiscoveredJob[];
+  queries: string[];
+  provider: string;
+  fetched_at: string;
+  note: string;
+}
+
+// Live web job search: the backend searches with its provider key and ranks
+// real postings against the reviewed profile. No key configured -> 503.
+export function discoverJobs(role?: string): Promise<JobDiscovery> {
+  return post<{ role?: string }, JobDiscovery>("/api/jobs/discover", { role });
 }
 
 export function createCalendar(request: CalendarRequest): Promise<CalendarResponse> {

@@ -54,6 +54,9 @@ function makeFetch(state: { events: EventRec[]; nextId: number; sources: unknown
 }
 
 async function fillAndSubmit() {
+  // The form lives in a modal now: the calendar itself is what the page shows first.
+  await userEvent.click(await screen.findByRole("button", { name: "Add event" }));
+  expect(screen.getByRole("dialog", { name: "Add event" })).toBeInTheDocument();
   await userEvent.type(await screen.findByLabelText("Title"), "Team Check-in");
   await userEvent.type(screen.getByLabelText("Start"), "2026-12-13T09:00");
   await userEvent.type(screen.getByLabelText("End"), "2026-12-13T10:00");
@@ -347,12 +350,25 @@ describe("Calendar workspace (Task 23)", () => {
     expect(await screen.findByText(/could not be read as an ISO date/)).toBeInTheDocument();
   });
 
-  it("keeps the event editor usable when the workspace read fails", async () => {
+  it("keeps the calendar visible and the editor reachable in a modal when the workspace read fails", async () => {
     makeWorkspaceFetch({ failWorkspace: true });
     render(<CalendarPage />);
     expect(await screen.findByRole("alert")).toHaveTextContent("workspace unavailable");
-    // the editor is still there
+    // the editor is not on the page itself — it opens from Add event
+    expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Add event" }));
     expect(screen.getByLabelText("Title")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Build calendar payload" })).toBeInTheDocument();
+    // and the modal closes again
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Add event" })).not.toBeInTheDocument();
+  });
+
+  it("shows the calendar before any form when the page opens", async () => {
+    makeWorkspaceFetch();
+    render(<CalendarPage />);
+    expect(await screen.findByRole("table", { name: "December 2026 calendar" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add event" })).toBeInTheDocument();
   });
 });

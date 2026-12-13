@@ -9,10 +9,16 @@ transparent dimension-level feedback computed only from recorded evidence.
 Career-discovery results rank a small set of career paths/job-role families;
 a suggested path becomes the active goal only after explicit confirmation.
 
-Mock mode is deterministic and honestly labelled (mock=true). Live generation
-for this schema stays gated: in real mode every route returns a clear 502 and
-never contacts a provider until the private endpoint passes manual validation
-for this schema.
+Mock mode is deterministic and honestly labelled (mock=true): questions come
+from the seeded versioned bank and completion scores from the versioned
+rubric. In live mode the model writes the session's questions from the
+reviewed profile at start (stored on the session) and, on completion,
+assesses the recorded answers and ranks the career paths; the server
+validates both outputs (rubric dimension keys, evidence quoting the
+candidate's own answers, known career families) before storing anything.
+A provider or validation failure is a 502 and leaves the session in
+progress (or uncreated, at start) for a retry. A suggested path becomes
+the active goal only after explicit confirmation.
 """
 
 from __future__ import annotations
@@ -33,20 +39,10 @@ from ..diagnostic_schemas import (
     DiagnosticStartRequest,
 )
 from ..services import diagnostic as diag
+from ..services.inference import generate_diagnostic_assessment, generate_diagnostic_questions
+from ..services.structured import ModelOutputError
 
 router = APIRouter(prefix="/diagnostic", tags=["diagnostic"])
-
-LIVE_GATED_MESSAGE = (
-    "Live generation for the adaptive diagnostic schema is gated until the private "
-    "endpoint passes manual validation for this schema. Mock mode provides the "
-    "deterministic local experience."
-)
-
-
-def _gate_live() -> None:
-    """Fail loud: real mode never calls a provider for this schema yet."""
-    if not config.mock_mode():
-        raise HTTPException(status_code=502, detail=LIVE_GATED_MESSAGE)
 
 
 def _require_reviewed_profile(repo: Repository, user_id: int) -> None:
@@ -89,13 +85,14 @@ def _public_session(session: dict, mock: bool) -> dict:
 def _session_detail(repo: Repository, user_id: int, session_id: int) -> dict:
     session = _get_session(repo, user_id, session_id)
     bank, _ = _bank_and_rubric(repo, session["mode"])
+    questions = diag.session_questions(session, bank)
     answers = repo.get_diagnostic_answers(session_id)
-    selected = diag.select_questions(bank, {qid: a["answer"] for qid, a in answers.items()})
-    detail = _public_session(session, mock=True)
+    selected = diag.select_questions(questions, {qid: a["answer"] for qid, a in answers.items()})
+    detail = _public_session(session, mock=config.mock_mode())
     detail["questions"] = [diag.public_question(q, session["target_role"]) for q in selected]
     detail["answers"] = {qid: a["answer"] for qid, a in answers.items()}
     detail["answered_count"] = len(answers)
-    upcoming = diag.next_question(bank, {qid: a["answer"] for qid, a in answers.items()}) if session["status"] == "in_progress" else None
+    upcoming = diag.next_question(questions, {qid: a["answer"] for qid, a in answers.items()}) if session["status"] == "in_progress" else None
     detail["next_question"] = diag.public_question(upcoming, session["target_role"]) if upcoming else None
     detail["can_complete"] = session["status"] == "in_progress" and len(answers) >= diag.MIN_QUESTIONS
     detail["result"] = json.loads(session["result_json"]) if session["result_json"] else None
@@ -108,13 +105,43 @@ def start_session(
     user: dict = Depends(get_current_user),
     repo: Repository = Depends(get_repository),
 ):
-    _gate_live()
     _require_reviewed_profile(repo, user["id"])
     if body.mode == DiagnosticMode.GOAL_DIAGNOSTIC:
         saved_roles = {t["value"] for t in repo.list_targets(user["id"]) if t["kind"] == "role"}
         profile_goal = repo.get_reviewed_profile(user["id"])["goal"]
         if body.target_role not in saved_roles and body.target_role != profile_goal:
             raise HTTPException(status_code=422, detail="target_role must be one of your saved target roles or reviewed profile goal.")
+    questions = None
+    if not config.mock_mode():
+        # Live mode: the model writes this session's questions from the
+        # reviewed profile. Generation happens before the session exists, so
+        # a provider/validation failure (502) creates no half-started session.
+        # One corrected retry is allowed when the first set misses a rubric
+        # dimension; after that the failure is loud, never a silent bank swap.
+        _, rubric = _bank_and_rubric(repo, body.mode.value)
+        profile = repo.get_reviewed_profile(user["id"])
+        correction: str | None = None
+        last_error: ValueError | None = None
+        for _attempt in range(2):
+            payload = generate_diagnostic_questions(
+                mode=body.mode.value,
+                target_role=body.target_role,
+                profile=profile,
+                rubric_dimensions=rubric["dimensions"],
+                correction=correction,
+            )
+            try:
+                questions = diag.build_model_questions(payload, rubric)
+                break
+            except ValueError as error:
+                last_error = error
+                correction = (
+                    f"A previous attempt failed validation: {error} "
+                    "Return questions that between them cover every listed dimension key at least once, "
+                    "using the dimension keys exactly as written."
+                )
+        if questions is None:
+            raise ModelOutputError(f"Diagnostic questions failed validation: {last_error}") from last_error
     session = repo.create_diagnostic_session(
         user["id"],
         mode=body.mode.value,
@@ -122,19 +149,18 @@ def start_session(
         question_set_version=diag.QUESTION_SET_VERSION,
         rubric_version=diag.RUBRIC_VERSION,
         market_context=body.market_context.model_dump() if body.market_context else None,
+        questions=questions,
     )
     return _session_detail(repo, user["id"], session["id"])
 
 
 @router.get("/sessions")
 def list_sessions(user: dict = Depends(get_current_user), repo: Repository = Depends(get_repository)):
-    _gate_live()
-    return [_public_session(s, mock=True) for s in repo.list_diagnostic_sessions(user["id"])]
+    return [_public_session(s, mock=config.mock_mode()) for s in repo.list_diagnostic_sessions(user["id"])]
 
 
 @router.get("/sessions/{session_id}")
 def get_session(session_id: int, user: dict = Depends(get_current_user), repo: Repository = Depends(get_repository)):
-    _gate_live()
     return _session_detail(repo, user["id"], session_id)
 
 
@@ -145,16 +171,16 @@ def submit_answer(
     user: dict = Depends(get_current_user),
     repo: Repository = Depends(get_repository),
 ):
-    _gate_live()
     session = _get_session(repo, user["id"], session_id)
     if session["status"] != "in_progress":
         raise HTTPException(status_code=409, detail="This diagnostic session is already completed.")
     bank, _ = _bank_and_rubric(repo, session["mode"])
+    questions = diag.session_questions(session, bank)
     answers = repo.get_diagnostic_answers(session_id)
-    selected_ids = {q["question_id"] for q in diag.select_questions(bank, {qid: a["answer"] for qid, a in answers.items()})}
+    selected_ids = {q["question_id"] for q in diag.select_questions(questions, {qid: a["answer"] for qid, a in answers.items()})}
     if body.question_id not in selected_ids:
         raise HTTPException(status_code=422, detail="question_id is not part of this session's selected question set.")
-    question = next(q for q in bank if q["question_id"] == body.question_id)
+    question = next(q for q in questions if q["question_id"] == body.question_id)
     repo.upsert_diagnostic_answer(session_id, body.question_id, body.answer, question["answer_mode"])
     return _session_detail(repo, user["id"], session_id)
 
@@ -166,7 +192,6 @@ def complete_session(
     user: dict = Depends(get_current_user),
     repo: Repository = Depends(get_repository),
 ):
-    _gate_live()
     session = _get_session(repo, user["id"], session_id)
     if session["status"] != "in_progress":
         raise HTTPException(status_code=409, detail="This diagnostic session is already completed.")
@@ -179,16 +204,44 @@ def complete_session(
             detail=f"Answer at least {diag.MIN_QUESTIONS} questions before completing (currently {len(answer_map)}).",
         )
     market_context = json.loads(session["market_context_json"]) if session["market_context_json"] else None
-    result = diag.compute_result(
-        mode=session["mode"],
-        target_role=session["target_role"],
-        bank=bank,
-        rubric=rubric,
-        answers=answer_map,
-        profile=repo.get_reviewed_profile(user["id"]),
-        market_context=market_context,
-        mock=True,
-    )
+    profile = repo.get_reviewed_profile(user["id"])
+    if config.mock_mode():
+        result = diag.compute_result(
+            mode=session["mode"],
+            target_role=session["target_role"],
+            bank=bank,
+            rubric=rubric,
+            answers=answer_map,
+            profile=profile,
+            market_context=market_context,
+            mock=True,
+        )
+    else:
+        # Live mode: the model assesses the answers and ranks the paths. The
+        # provider call happens before any state change, so a provider or
+        # validation failure (502) leaves the session in progress for a retry.
+        selected = diag.select_questions(diag.session_questions(session, bank), answer_map)
+        payload = generate_diagnostic_assessment(
+            mode=session["mode"],
+            target_role=session["target_role"],
+            profile=profile,
+            questions=[diag.public_question(q, session["target_role"]) for q in selected],
+            answers=answer_map,
+            rubric_dimensions=rubric["dimensions"],
+            career_families=[path["family"] for path in diag.CAREER_PATHS],
+        )
+        try:
+            result = diag.build_model_result(
+                payload=payload,
+                mode=session["mode"],
+                target_role=session["target_role"],
+                rubric=rubric,
+                answers=answer_map,
+                market_context=market_context,
+                questions=selected,
+            )
+        except ValueError as error:
+            raise ModelOutputError(f"Diagnostic assessment failed validation: {error}") from error
     completed = repo.complete_diagnostic_session(
         user["id"],
         session_id,
@@ -206,7 +259,6 @@ def confirm_goal(
     user: dict = Depends(get_current_user),
     repo: Repository = Depends(get_repository),
 ):
-    _gate_live()
     session = _get_session(repo, user["id"], session_id)
     if session["status"] != "completed" or session["mode"] != "career_discovery":
         raise HTTPException(status_code=409, detail="Only a completed career_discovery session can confirm a goal.")
@@ -222,6 +274,5 @@ def confirm_goal(
 
 @router.delete("/sessions/{session_id}", status_code=204)
 def delete_session(session_id: int, user: dict = Depends(get_current_user), repo: Repository = Depends(get_repository)):
-    _gate_live()
     if not repo.delete_scoped("diagnostic_sessions", user["id"], session_id):
         raise HTTPException(status_code=404, detail="Diagnostic session not found for this user.")

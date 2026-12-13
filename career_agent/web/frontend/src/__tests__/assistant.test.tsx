@@ -53,7 +53,10 @@ describe("Assistant rail (Task 21)", () => {
     expect(screen.queryByRole("complementary", { name: "Career assistant" })).not.toBeInTheDocument();
 
     await userEvent.click(toggle);
-    expect(screen.getByRole("button", { name: "Close assistant" })).toHaveAttribute("aria-expanded", "true");
+    // exactly one close control while open: the panel's own large button;
+    // the black toggle pill is gone instead of duplicating it
+    expect(screen.queryByRole("button", { name: "Close assistant" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
     const panel = screen.getByRole("complementary", { name: "Career assistant" });
     expect(panel).toHaveTextContent("Context used");
     // sources are named, not summarised as "profile data"
@@ -82,6 +85,17 @@ describe("Assistant rail (Task 21)", () => {
     // the browser contributes the conversation only: no source context, no identity
     expect(chatCall?.body).toEqual({ messages: [{ role: "user", content: "What should I do this week?" }] });
     expect(screen.getByRole("list", { name: "Assistant conversation" })).toHaveTextContent("You");
+  });
+
+  it("closes from the panel's single close button", async () => {
+    stubFetch();
+    render(<AssistantRail />);
+    await userEvent.click(screen.getByRole("button", { name: "Assistant" }));
+    const panel = screen.getByRole("complementary", { name: "Career assistant" });
+    expect(panel).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("complementary", { name: "Career assistant" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Assistant" })).toHaveAttribute("aria-expanded", "false");
   });
 
   it("shows the failure without inventing an answer", async () => {

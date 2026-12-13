@@ -16,7 +16,7 @@ export const NAV_LINKS = [
   { href: "/resume", label: "Adaptive Diagnostic" },
   { href: "/roadmap", label: "Roadmap" },
   { href: "/actions", label: "Recommended Actions" },
-  { href: "/jobs", label: "Job Match" },
+  { href: "/jobs", label: "Jobs" },
   { href: "/calendar", label: "Calendar" },
   { href: "/activity", label: "Activity Tracker" },
   { href: "/mail", label: "Email Triage" },

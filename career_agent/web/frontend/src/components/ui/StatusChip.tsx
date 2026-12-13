@@ -23,7 +23,7 @@ export default function StatusChip({ tone, onDark = false, className = "", ...pr
   const palette = onDark ? TONES_ON_DARK : TONES;
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${palette[tone]} ${className}`}
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold ${palette[tone]} ${className}`}
       {...props}
     />
   );

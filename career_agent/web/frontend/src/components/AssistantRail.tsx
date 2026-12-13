@@ -22,18 +22,45 @@ export default function AssistantRail() {
   const [context, setContext] = useState<AssistantContext | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
   const [contextUsed, setContextUsed] = useState<string[] | null>(null);
+  const [topOffset, setTopOffset] = useState(64);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const refocusToggleRef = useRef(false);
+
+  // Return focus to the toggle after the panel closes (the toggle is hidden
+  // while open, so it can only be focused once it renders visible again).
+  useEffect(() => {
+    if (!open && refocusToggleRef.current) {
+      refocusToggleRef.current = false;
+      toggleRef.current?.focus();
+    }
+  }, [open]);
+
+  // The panel starts exactly where the sticky top nav bar ends. The header
+  // height differs between mobile and desktop, so measure it instead of
+  // guessing a pixel value.
+  useEffect(() => {
+    function measure() {
+      const header = document.querySelector("header");
+      if (header) setTopOffset(Math.round(header.getBoundingClientRect().height));
+    }
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+
+  function closeAndRefocus() {
+    refocusToggleRef.current = true;
+    setOpen(false);
+  }
 
   useEffect(() => {
     if (!open) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setOpen(false);
-        toggleRef.current?.focus();
-      }
+      if (event.key === "Escape") closeAndRefocus();
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   useEffect(() => {
@@ -81,17 +108,22 @@ export default function AssistantRail() {
         aria-expanded={open}
         aria-controls="career-assistant"
         onClick={() => setOpen((current) => !current)}
-        className="fixed bottom-4 right-4 z-40 inline-flex min-h-11 items-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-semibold text-white shadow-card transition-colors duration-150 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2 lg:bottom-auto lg:top-4"
+        className={`fixed bottom-4 right-4 z-[60] inline-flex min-h-11 items-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-semibold text-white shadow-card transition-colors duration-150 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2 lg:bottom-auto lg:top-4 ${
+          // One close control only: while the panel is open the black toggle
+          // pill disappears and the panel's own large close button is used.
+          open ? "hidden" : ""
+        }`}
       >
-        {open ? <X size={16} aria-hidden /> : <Compass size={16} aria-hidden />}
-        {open ? "Close assistant" : "Assistant"}
+        <Compass size={16} aria-hidden />
+        Assistant
       </button>
 
       {open && (
         <div
           aria-hidden
           onClick={() => setOpen(false)}
-          className="fixed inset-0 z-30 bg-ink/30 lg:hidden"
+          className="fixed inset-x-0 bottom-0 z-40 bg-ink/30"
+          style={{ top: topOffset }}
         />
       )}
 
@@ -99,13 +131,24 @@ export default function AssistantRail() {
         id="career-assistant"
         aria-label="Career assistant"
         hidden={!open}
-        className={`fixed inset-y-0 right-0 z-40 flex w-full max-w-sm flex-col gap-3 overflow-y-auto border-l border-slate-200 bg-card p-4 shadow-card lg:w-96 ${
+        style={{ top: topOffset }}
+        className={`fixed bottom-0 right-0 z-50 flex w-full max-w-sm flex-col gap-3 overflow-y-auto border-l border-t border-slate-200 bg-card p-4 shadow-card lg:w-96 ${
           open ? "" : "hidden"
         }`}
       >
-        <div>
-          <h2 className="text-base font-semibold text-ink">Career assistant</h2>
-          <p className="mt-1 text-xs text-slate-500">{ASSISTANT_MEMORY_NOTE}</p>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 pt-1.5">
+            <h2 className="text-base font-semibold text-ink">Career assistant</h2>
+            <p className="mt-1 text-xs text-slate-500">{ASSISTANT_MEMORY_NOTE}</p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={closeAndRefocus}
+            className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-full border border-slate-300 bg-card text-ink transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+          >
+            <X size={22} aria-hidden />
+          </button>
         </div>
 
         <div className="rounded-lg border border-slate-200 bg-paper px-3 py-2">

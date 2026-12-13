@@ -1,0 +1,64 @@
+# Stage 1.6 SFT: resume turn-1 fix. Each resume conversation also
+# appears as a [user -> questions] split row so the questions are a
+# last/only assistant turn that Halo's completion-span masking trains
+# (in the 4-message row only the final verdict turn ever trained).
+# Fresh LoRA from the public Stage 1.5 full model.
+
+model_name_or_path: /models/gemma-stage1-5
+attn_implementation: sdpa
+moe_balancing: none
+
+dataset: /tmp/career-agent-stage1-6-dataset
+conversation_field: messages
+train_on_completions_only: true
+chat_template: |
+  {{- bos_token -}}
+  {%- for message in messages -%}
+  {%- set role = 'model' if message['role'] == 'assistant' else message['role'] -%}
+  {{- '<|turn>' + role + '\n' + message['content'] + '<turn|>\n' -}}
+  {%- endfor -%}
+  {%- if add_generation_prompt -%}
+  {{- '<|turn>model\n' -}}
+  {%- endif -%}
+force_chat_template: true
+assistant_message_template: "<|turn>model\n"
+
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+expert_parallel_size: 1
+activation_checkpointing: true
+activation_checkpointing_kwargs:
+  use_reentrant: true
+max_length: 4096
+packing: true
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+
+num_train_epochs: 2.0
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 8
+
+output_dir: /outputs/career-agent-gemma4-stage1-6
+resume_from_checkpoint: null
+save_strategy: steps
+save_steps: 25
+save_total_limit: 3
+save_only_model: false
+eval_strategy: steps
+eval_steps: 25
+logging_steps: 1
+logging_first_step: true
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+pad_token: <pad>

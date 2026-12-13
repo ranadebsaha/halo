@@ -110,6 +110,25 @@ describe("Target Workspace page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("server exploded");
   });
 
+  it("does not save an empty intention, and offers the AI-decide path instead", async () => {
+    const state = { targets: [] as TargetRec[], failPost: false, nextId: 1 };
+    const fetchMock = makeFetch(state);
+    vi.stubGlobal("fetch", fetchMock);
+    render(<TargetWorkspacePage />);
+    await screen.findByText(/no target roles yet/i);
+    // nothing named yet: saving is blocked with the reason on screen
+    expect(screen.getByRole("button", { name: "Save intention" })).toBeDisabled();
+    expect(screen.getByText(/add a career goal or a target role to save/i)).toBeInTheDocument();
+    // the AI-decide path is offered and leads to the discovery diagnostic
+    await userEvent.click(screen.getByRole("radio", { name: /let ai decide for me/i }));
+    const start = screen.getByRole("link", { name: /start career discovery/i });
+    // the choice travels with the link so the diagnostic never asks it again
+    expect(start).toHaveAttribute("href", "/resume?mode=career_discovery&autostart=1");
+    // choosing it makes the (non-goal) intention fields saveable again
+    expect(screen.getByRole("button", { name: "Save intention" })).toBeEnabled();
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === "PUT")).toBe(false);
+  });
+
   it("saves career intention with all profile fields via PUT", async () => {
     const state = { targets: [] as TargetRec[], failPost: false, nextId: 1 };
     const fetchMock = makeFetch(state);

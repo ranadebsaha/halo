@@ -216,12 +216,37 @@ describe("Adaptive Diagnostic page (Task 17)", () => {
     await userEvent.click(screen.getByRole("button", { name: /Confirm: set "Software Engineering" as my active goal/i }));
     expect(await screen.findByText(/now saved as your active goal/i)).toBeInTheDocument();
     expect(screen.getByText("Active goal")).toBeInTheDocument();
+    // the story continues from here without going back through the workspace
+    const nextSteps = screen.getByLabelText("Next steps after your goal");
+    expect(nextSteps).toHaveTextContent("Goal saved. Do this next");
+    expect(screen.getByRole("link", { name: "See matched jobs" })).toHaveAttribute("href", "/jobs");
+    expect(screen.getByRole("link", { name: "Build your preparation plan" })).toHaveAttribute("href", "/actions");
 
     const confirmCall = fetchMock.mock.calls.find(
       ([u, init]) => String(u).includes("/confirm-goal") && (init as RequestInit)?.method === "POST"
     );
     expect(confirmCall?.[1]).toMatchObject({ credentials: "include" });
     expect(JSON.parse(String((confirmCall?.[1] as RequestInit).body))).toEqual({ path: "Software Engineering", confirmed: true });
+  });
+
+  it("arriving with a pre-chosen discovery path starts it without asking again", async () => {
+    window.history.replaceState(null, "", "/resume?mode=career_discovery&autostart=1");
+    try {
+      const state: StubState & { answered?: Record<number, string[]> } = { reviewed: true, targets: ROLES, sessions: [], attempts: [], answered: {} };
+      const fetchMock = stubFetch(state);
+      vi.stubGlobal("fetch", fetchMock);
+      render(<ResumeDiagnosticPage />);
+      // the first question arrives directly: no "What do you need?" second asking
+      expect(await screen.findByText(QUESTIONS[0].prompt)).toBeInTheDocument();
+      expect(screen.queryByText(/What do you need\?/i)).not.toBeInTheDocument();
+      const startCall = fetchMock.mock.calls.find(
+        ([u, init]) => String(u).endsWith("/api/diagnostic/sessions") && (init as RequestInit)?.method === "POST"
+      );
+      expect(startCall).toBeDefined();
+      expect(JSON.parse(String((startCall?.[1] as RequestInit).body))).toMatchObject({ mode: "career_discovery" });
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("shows an accessible error when starting fails", async () => {

@@ -166,6 +166,17 @@ def test_next_action_prefers_diagnostic_before_roadmap(client):
     assert career_map["next_action"]["href"] == "/resume"
 
 
+def test_next_action_after_goal_and_diagnostic_is_jobs_not_empty_activity(client):
+    """The story order: after a confirmed goal and a completed diagnostic,
+    the next step is the matched jobs and plan — never an empty tracker."""
+    sign_in(client, "ada@example.com")
+    review_profile(client)
+    run_discovery_session(client, confirm=True)
+    career_map = client.get("/api/career-map").json()
+    assert career_map["next_action"]["href"] == "/jobs"
+    assert "jobs matched" in career_map["next_action"]["label"].lower()
+
+
 def test_career_map_is_cross_user_isolated(client, tmp_path, monkeypatch):
     monkeypatch.setenv("CAREER_AGENT_DB_PATH", str(tmp_path / "shared.db"))
     a = TestClient(app)

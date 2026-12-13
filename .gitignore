@@ -120,4 +120,11 @@ keys/
 # Halo Competition: raw agent sessions stay out of git; the manifest says where the redacted archive goes
 /trajectories/
 
+# Internal planning/status docs (strategy notes, roadmaps, draft writeups).
+# The judged submission is the code + competition/submission.yaml +
+# competition/SUBMISSION.md + the public writeup; these working files stay local.
+career_agent/PROJECT_SPEC.md
+career_agent/MASTER_ROADMAP.md
+competition/WRITEUP.md
+
 .venv_data/

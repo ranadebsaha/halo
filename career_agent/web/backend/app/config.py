@@ -9,6 +9,7 @@ MOCK_ENV_VAR = "CAREER_AGENT_MOCK"
 MODEL_BASE_URL_ENV = "MODEL_BASE_URL"
 MODEL_NAME_ENV = "MODEL_NAME"
 MODEL_API_KEY_ENV = "MODEL_API_KEY"
+TAVILY_API_KEY_ENV = "TAVILY_API_KEY"
 
 _FALSY = {"0", "false", "no", "off"}
 
@@ -24,3 +25,8 @@ def model_endpoint() -> tuple[str, str, str | None]:
     model = os.environ.get(MODEL_NAME_ENV, "").strip()
     api_key = os.environ.get(MODEL_API_KEY_ENV) or None
     return base_url, model, api_key
+
+
+def tavily_api_key() -> str | None:
+    """The web-search provider key for job discovery, server-only."""
+    return os.environ.get(TAVILY_API_KEY_ENV, "").strip() or None

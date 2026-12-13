@@ -24,25 +24,35 @@ export default function SetupShell({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     let cancelled = false;
-    getOnboardingState()
-      .then((value) => {
-        if (!cancelled) setState(value);
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load your setup progress.");
-      });
+    function load() {
+      getOnboardingState()
+        .then((value) => {
+          if (!cancelled) {
+            setState(value);
+            setError(null);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) setError(err instanceof Error ? err.message : "Could not load your setup progress.");
+        });
+    }
+    load();
+    // The onboarding page advances the server step without a route change, so
+    // it announces each transition; without this the header stays on Step 1.
+    window.addEventListener("rds:onboarding-changed", load);
     return () => {
       cancelled = true;
+      window.removeEventListener("rds:onboarding-changed", load);
     };
   }, []);
 
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink">
-      <header className="flex min-h-11 items-center gap-3 border-b border-slate-200 bg-paper/95 px-4 py-3">
-        <Link href="/" className="text-lg font-bold tracking-tight text-ink">
+      <header className="flex min-h-11 flex-wrap items-center gap-3 border-b border-slate-200 bg-paper/95 px-4 py-3">
+        <Link href="/" className="shrink-0 text-lg font-bold tracking-tight text-ink">
           RDS Career Atlas
         </Link>
-        <div className="ml-auto flex w-40 items-center gap-2">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
           <MockBadge />
           <AccountMenu />
         </div>
@@ -55,7 +65,8 @@ export default function SetupShell({ children }: { children: React.ReactNode }) 
         <p className="mt-2 flex items-start gap-2 text-sm text-slate-500">
           <ShieldCheck size={17} aria-hidden className="mt-0.5 shrink-0 text-teal-700" />
           Your answers stay in your own private local database and are never sent to a model unless you
-          explicitly run a tool. Resume files are never uploaded — only their metadata is recorded.
+          explicitly run a tool. A resume you choose is processed on the server only to extract profile
+          fields for your review — the raw file and raw text are never stored.
         </p>
         {error && (
           <p role="alert" className="mt-4 text-sm text-red-600">

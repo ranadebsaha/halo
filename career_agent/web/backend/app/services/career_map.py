@@ -166,7 +166,8 @@ def build_career_map(repo: Repository, user_id: int, mock: bool) -> dict:
     for app in applications:
         by_status[app["status"]] = by_status.get(app["status"], 0) + 1
 
-    # One deterministic next action, in workflow order.
+    # One deterministic next action, in workflow order: profile -> goal ->
+    # diagnostic -> jobs matched to the goal -> preparation plan -> activity.
     if not profile_reviewed:
         next_action = {"label": "Review your profile in setup", "href": "/onboarding", "reason": "A reviewed profile is required before everything else."}
     elif goal is None:
@@ -177,6 +178,13 @@ def build_career_map(repo: Repository, user_id: int, mock: bool) -> dict:
         next_roadmap = next((item for item in roadmap if not item["done"]), None)
         if next_roadmap is not None:
             next_action = {"label": f"Complete roadmap action: {next_roadmap['title']}", "href": "/roadmap", "reason": "The first incomplete roadmap action is the next step."}
+        elif not roadmap and not applications:
+            # The story's next step after a confirmed goal and diagnostic is
+            # the matched jobs and the preparation plan — never an empty
+            # activity tracker the user must fill in by hand first.
+            next_action = {"label": "See jobs matched to your goal and build your plan", "href": "/jobs", "reason": "Your goal and diagnostic are on record. Start from the suggested roles, check a job description, and prepare."}
+        elif not roadmap:
+            next_action = {"label": "Build your preparation plan", "href": "/actions", "reason": "No roadmap actions are saved yet. Pick preparation actions for your goal."}
         else:
             next_action = {"label": "Review your activity tracker", "href": "/activity", "reason": "Profile, goal, diagnostic, and roadmap evidence are all on record."}
 

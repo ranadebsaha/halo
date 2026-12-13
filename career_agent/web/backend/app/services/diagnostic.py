@@ -11,9 +11,15 @@ job-guarantee, or identity-verification claim. Current-market claims appear
 only when the candidate supplied fresh, verified context at session start, and
 are always shown with their source and stated freshness.
 
-This module never contacts a provider: live generation for this schema stays
-gated (the router returns 502 in real mode) until the private endpoint passes
-manual validation for this schema.
+This module never contacts a provider itself. The question bank serves mock
+mode; in live mode the model writes a session's questions from the reviewed
+profile and they are stored on the session (see build_model_questions and
+session_questions). Completion differs by mode: mock mode scores with the
+deterministic rubric engine below, while live mode sends the recorded
+answers and reviewed profile to the model
+(services/inference.generate_diagnostic_assessment) and this module then
+validates that output — rubric keys, quoted evidence, known career
+families — before anything is stored (build_model_result).
 """
 
 from __future__ import annotations
@@ -26,7 +32,8 @@ QUESTION_SET_VERSION = 1
 RUBRIC_VERSION = 1
 MIN_QUESTIONS = 5
 MAX_QUESTIONS = 10
-DETAIL_MIN_CHARS = 120
+DETAIL_MIN_CHARS = 120  # evidence snippet display cap only, never a scoring threshold
+EVIDENCED_MIN_WORDS = 5  # a full thought, however short the sentence
 MAX_RANKED_PATHS = 5
 
 RESULT_DISCLAIMER = (
@@ -157,12 +164,79 @@ def public_question(question: dict, target_role: str | None) -> dict:
     }
 
 
+def _dimension_key(raw: str, rubric: dict) -> str | None:
+    """Map a model-supplied dimension (key, label, or a near variant) onto a
+    rubric key; None when it matches nothing the rubric knows."""
+    normalized = raw.strip().lower().replace(" ", "_").replace("-", "_")
+    candidates = {normalized, normalized + "s", normalized.rstrip("s")}
+    for dimension in rubric["dimensions"]:
+        key = dimension["key"]
+        label = dimension["label"].strip().lower().replace(" ", "_").replace("-", "_")
+        if normalized == key or normalized == label or key in candidates or label in candidates:
+            return key
+    return None
+
+
+def build_model_questions(payload, rubric: dict) -> list[dict]:
+    """Validate model-written questions against the session rubric and assign
+    server-owned ids and order. A model dimension given as a label or near
+    variant is mapped onto its rubric key. When a dimension is still missing
+    while another is repeated, the repeated question is reassigned to the
+    missing dimension — the question text is the model's either way, and the
+    completion assessment scores dimensions from the answers, so a relabel
+    cannot invent evidence."""
+    questions: list[dict] = []
+    covered: set[str] = set()
+    for index, item in enumerate(payload.questions, start=1):
+        key = _dimension_key(item.dimension, rubric)
+        if key is None:
+            raise ValueError(f"Model wrote a question for unknown dimension {item.dimension!r}.")
+        covered.add(key)
+        questions.append(
+            {
+                "question_id": f"q_m_{index}",
+                "ord": index,
+                "prompt": item.prompt,
+                "answer_mode": item.answer_mode,
+                "dimension": key,
+                "condition": None,
+            }
+        )
+    missing = [d["key"] for d in rubric["dimensions"] if d["key"] not in covered]
+    if missing:
+        counts: dict[str, int] = {}
+        for question in questions:
+            counts[question["dimension"]] = counts.get(question["dimension"], 0) + 1
+        for key in missing:
+            duplicate = next((q for q in questions if counts[q["dimension"]] > 1), None)
+            if duplicate is None:
+                raise ValueError(f"Model questions do not cover dimensions: {missing}.")
+            counts[duplicate["dimension"]] -= 1
+            duplicate["dimension"] = key
+            counts[key] = 1
+    return questions
+
+
+def session_questions(session: dict, bank: list[dict]) -> list[dict]:
+    """The questions a session actually runs: the model-written set stored on
+    the session in live mode, otherwise the seeded bank."""
+    stored = session.get("questions_json")
+    if stored:
+        return json.loads(stored)
+    return bank
+
+
 def _level_for(answers_for_dimension: list[str], rule: str) -> tuple[str, list[str]]:
-    if not answers_for_dimension:
+    """Whatever the candidate actually wrote counts: a full thought (five or
+    more words) is evidenced, a shorter fragment is partially evidenced, and
+    only a dimension with no recorded answer at all is not evidenced. There
+    is deliberately no character-count threshold."""
+    recorded = [answer for answer in answers_for_dimension if answer.strip()]
+    if not recorded:
         return "not_evidenced", []
-    if any(len(answer) >= DETAIL_MIN_CHARS for answer in answers_for_dimension):
-        return "evidenced", answers_for_dimension
-    return "partially_evidenced", answers_for_dimension
+    if any(len(answer.split()) >= EVIDENCED_MIN_WORDS for answer in recorded):
+        return "evidenced", recorded
+    return "partially_evidenced", recorded
 
 
 def compute_dimensions(rubric: dict, bank: list[dict], answers: dict[str, str]) -> list[dict]:
@@ -176,6 +250,14 @@ def compute_dimensions(rubric: dict, bank: list[dict], answers: dict[str, str]) 
             for qid in dimension["question_ids"]
             if qid in answers
         ]
+        if not recorded:
+            # Sessions whose questions were written by the model carry their
+            # dimension on each question instead of in the rubric's id list.
+            recorded = [
+                (q["question_id"], answers[q["question_id"]])
+                for q in bank
+                if q.get("dimension") == dimension["key"] and q["question_id"] in answers
+            ]
         level, _ = _level_for([text for _, text in recorded], dimension["rule"])
         evidence: list[str] = []
         for qid, text in recorded[:2]:
@@ -293,3 +375,128 @@ def compute_result(
         "mock": mock,
     }
     return result
+
+
+def _evidence_is_grounded(item: str, answers: dict[str, str]) -> bool:
+    """A model evidence line is accepted only when it quotes the candidate's
+    own words: an exact quoted span, a verbatim substring, or a run of at
+    least three consecutive words from a recorded answer."""
+    lowered = item.lower()
+    for answer in answers.values():
+        text = " ".join(answer.lower().split())
+        if not text:
+            continue
+        if text in lowered or lowered in text:
+            return True
+        words = text.split()
+        for start in range(0, max(0, len(words) - 2)):
+            if " ".join(words[start : start + 3]) in lowered:
+                return True
+    return False
+
+
+def build_model_result(
+    *,
+    payload,
+    mode: str,
+    target_role: str | None,
+    rubric: dict,
+    answers: dict[str, str],
+    market_context: dict | None,
+    questions: list[dict] | None = None,
+) -> dict:
+    """Assemble the stored result from live model output, keeping every claim
+    the server can check under server control: dimension keys and rules come
+    from the session's rubric, evidence must quote recorded answers, ranked
+    families must come from the known catalog, and ranks/ids are assigned
+    server-side. Two facts the server knows better than the model are also
+    enforced: a dimension with a recorded answer is never "not evidenced"
+    (whatever the candidate wrote counts, with a fragment counting as
+    partially evidenced), and grounded evidence is filled from the recorded
+    answer itself when the model quoted nothing usable. Invalid model
+    output raises ValueError (the router maps it to a clear 502 and the
+    session stays in progress for a retry)."""
+    rubric_dimensions = {d["key"]: d for d in rubric["dimensions"]}
+    returned = {d.key: d for d in payload.dimensions}
+    if set(returned) != set(rubric_dimensions):
+        raise ValueError(
+            f"Model returned dimensions {sorted(returned)}; the rubric requires {sorted(rubric_dimensions)}."
+        )
+    # Which dimensions actually received an answer, from the session's own
+    # questions (each carries its dimension) or the rubric's question ids.
+    answered_dimensions: dict[str, list[str]] = {}
+    for question in questions or []:
+        answer = answers.get(question["question_id"])
+        if answer and answer.strip():
+            answered_dimensions.setdefault(question["dimension"], []).append(answer)
+    for rubric_dimension in rubric["dimensions"]:
+        for qid in rubric_dimension.get("question_ids", []):
+            answer = answers.get(qid)
+            if answer and answer.strip():
+                answered_dimensions.setdefault(rubric_dimension["key"], []).append(answer)
+
+    dimensions: list[dict] = []
+    for key, rubric_dimension in rubric_dimensions.items():
+        assessed = returned[key]
+        evidence = [item for item in assessed.evidence if _evidence_is_grounded(item, answers)]
+        level = assessed.level
+        recorded = answered_dimensions.get(key, [])
+        if recorded:
+            floor_level, _ = _level_for(recorded, rubric_dimension["rule"])
+            if level == "not_evidenced":
+                level = floor_level
+            if not evidence:
+                snippet = " ".join(recorded[0].split())[:DETAIL_MIN_CHARS]
+                evidence = [f"Recorded answer: \"{snippet}\""]
+        elif level != "not_evidenced":
+            # The model claimed evidence where no answer exists: keep the
+            # claim only if it quoted something real, else fail loud.
+            if not evidence:
+                raise ValueError(f"Model marked dimension {key!r} as {level} without quoting any recorded answer.")
+        dimensions.append(
+            {
+                "key": key,
+                "label": rubric_dimension["label"],
+                "level": level,
+                "rule": rubric_dimension["rule"],
+                "evidence": evidence,
+            }
+        )
+
+    career_paths = None
+    if mode == "career_discovery":
+        catalog = {path["family"]: path for path in CAREER_PATHS}
+        ranked: list[dict] = []
+        seen: set[str] = set()
+        for suggestion in payload.career_paths:
+            entry = catalog.get(suggestion.family)
+            if entry is None:
+                raise ValueError(f"Model suggested {suggestion.family!r}, which is not a known career family.")
+            if suggestion.family in seen:
+                continue
+            seen.add(suggestion.family)
+            ranked.append(
+                {
+                    "rank": len(ranked) + 1,
+                    "id": entry["id"],
+                    "family": suggestion.family,
+                    "why": suggestion.why,
+                    "evidence_gaps": suggestion.evidence_gaps,
+                }
+            )
+        if not ranked:
+            raise ValueError("Model returned no career paths for a career_discovery session.")
+        career_paths = ranked[:MAX_RANKED_PATHS]
+
+    return {
+        "mode": mode,
+        "target_role": target_role,
+        "question_set_version": QUESTION_SET_VERSION,
+        "rubric_version": RUBRIC_VERSION,
+        "questions_answered": len(answers),
+        "dimensions": dimensions,
+        "career_paths": career_paths,
+        "market": market_note(market_context),
+        "disclaimer": RESULT_DISCLAIMER,
+        "mock": False,
+    }

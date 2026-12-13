@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { Briefcase, Building2, Target, Trash2 } from "lucide-react";
+import { Briefcase, Building2, Sparkles, Target, Trash2 } from "lucide-react";
 
 import SectionShell from "@/components/SectionShell";
 import Button from "@/components/ui/Button";
@@ -146,6 +147,9 @@ export default function TargetWorkspacePage() {
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Two equal ways to set the goal (Task 17's contract): name it yourself, or
+  // let the career-discovery diagnostic recommend paths for you to confirm.
+  const [goalPath, setGoalPath] = useState<"known" | "discover">("known");
 
   useEffect(() => {
     let cancelled = false;
@@ -196,6 +200,12 @@ export default function TargetWorkspacePage() {
   async function onSaveProfile(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
+    // An intention with no goal and no target role is not saved as if it were
+    // one: the user either names a direction or chooses the discovery path.
+    if (goalPath === "known" && !goal.trim() && roles.length === 0) {
+      setError("Add a career goal or at least one target role first — or choose “Let AI decide for me” below and we will work it out from your profile.");
+      return;
+    }
     setProfileBusy(true);
     setProfileSaved(false);
     try {
@@ -217,6 +227,7 @@ export default function TargetWorkspacePage() {
 
   const roles = targets.filter((t) => t.kind === "role");
   const companies = targets.filter((t) => t.kind === "company");
+  const canSaveKnown = goalPath === "discover" || Boolean(goal.trim()) || roles.length > 0;
 
   if (loading) {
     return (
@@ -231,6 +242,57 @@ export default function TargetWorkspacePage() {
       title="Target Workspace"
       description="Your editable career intention and target roles/companies. Everything is stored only for your own account on the local server."
     >
+      <Card aria-label="Choose how to set your goal" className="lg:col-span-2">
+        <h2 className="text-base font-semibold text-ink">How do you want to set your goal?</h2>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Goal setting path">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={goalPath === "known"}
+            onClick={() => setGoalPath("known")}
+            className={`min-h-11 rounded-lg border p-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+              goalPath === "known" ? "border-teal-600 bg-teal-50" : "border-slate-300 bg-card hover:bg-slate-50"
+            }`}
+          >
+            <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+              <Target size={16} aria-hidden className="text-teal-700" /> I know my goal
+            </span>
+            <span className="mt-1 block text-xs text-slate-500">
+              Name a career goal or target roles yourself, then take a goal-specific diagnostic.
+            </span>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={goalPath === "discover"}
+            onClick={() => setGoalPath("discover")}
+            className={`min-h-11 rounded-lg border p-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+              goalPath === "discover" ? "border-teal-600 bg-teal-50" : "border-slate-300 bg-card hover:bg-slate-50"
+            }`}
+          >
+            <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+              <Sparkles size={16} aria-hidden className="text-teal-700" /> Let AI decide for me
+            </span>
+            <span className="mt-1 block text-xs text-slate-500">
+              No goal needed. Answer a short discovery diagnostic built from your profile, review the
+              suggested career paths, and confirm the one you want — nothing is saved as your goal until you confirm it.
+            </span>
+          </button>
+        </div>
+        {goalPath === "discover" && (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Link
+              href="/resume?mode=career_discovery&autostart=1"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2"
+            >
+              <Sparkles size={16} aria-hidden />
+              Start career discovery
+            </Link>
+            <span className="text-xs text-slate-500">You can still save work mode, location and focus below first.</span>
+          </div>
+        )}
+      </Card>
+
       <Card aria-label="Career intention">
         <div className="flex items-center gap-2">
           <Target size={18} aria-hidden className="text-teal-700" />
@@ -278,12 +340,20 @@ export default function TargetWorkspacePage() {
               onChange={(e) => setFocus(e.target.value)}
             />
           </Field>
-          <div className="flex items-center gap-3">
-            <Button type="submit" disabled={profileBusy}>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" disabled={profileBusy || !canSaveKnown}>
               {profileBusy ? "Saving…" : "Save intention"}
             </Button>
             {profileSaved && <StatusChip tone="positive">Saved</StatusChip>}
+            {!canSaveKnown && (
+              <span className="text-xs text-slate-500">
+                Add a career goal or a target role to save — or choose “Let AI decide for me” above.
+              </span>
+            )}
           </div>
+          {error && (
+            <p role="alert" className="text-sm text-red-600">{error}</p>
+          )}
         </form>
       </Card>
 
@@ -315,11 +385,6 @@ export default function TargetWorkspacePage() {
         />
       </div>
 
-      {error && (
-        <Card>
-          <p role="alert" className="text-sm text-red-600">{error}</p>
-        </Card>
-      )}
     </SectionShell>
   );
 }

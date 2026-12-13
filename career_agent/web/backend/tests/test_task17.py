@@ -2,7 +2,8 @@
 versioned question bank/rubric, bounded answer-dependent selection, text/code
 answer modes, integrity affirmation, transparent dimension feedback, ranked
 career paths, market-claim gating, explicit goal confirmation, cross-user
-isolation, deletion coverage, and live-mode gating (no provider call)."""
+isolation, deletion coverage, and identical deterministic behaviour in live
+mode (no provider call in either mode)."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -26,7 +27,7 @@ def client(tmp_path, monkeypatch):
 @pytest.fixture()
 def live_client(tmp_path, monkeypatch):
     """Mock mode off with a sentinel endpoint configured: proves the diagnostic
-    never contacts a provider and fails loud with 502 instead."""
+    runs the same deterministic flow and never contacts a provider."""
     monkeypatch.setenv("CAREER_AGENT_MOCK", "false")
     monkeypatch.setenv("CAREER_AGENT_DB_PATH", str(tmp_path / "test.db"))
     monkeypatch.setenv("CAREER_AGENT_ENABLE_MOCK_AUTH", "true")
@@ -336,10 +337,190 @@ def test_session_delete_removes_answers_and_account_and_career_deletion_cover(cl
     assert deleted.get("diagnostic_answers", 0) >= 5
 
 
-def test_live_mode_is_gated_and_never_calls_provider(live_client):
+def test_short_answers_still_count_as_evidence(client):
+    """No character threshold: a short but real answer is partially evidenced
+    (fragment) or evidenced (a full thought), never 'not evidenced'."""
+    reviewed_client(client)
+    session = start_session(client, "career_discovery")
+    detail = client.get(f"/api/diagnostic/sessions/{session['id']}").json()
+    # answer every question with a short full thought (well under 120 chars)
+    while detail["next_question"] is not None:
+        q = detail["next_question"]
+        detail = client.post(
+            f"/api/diagnostic/sessions/{session['id']}/answers",
+            json={"question_id": q["question_id"], "answer": "I enjoy building small web apps."},
+        ).json()
+    completed = complete_session(client, session["id"])
+    levels = {d["key"]: d["level"] for d in completed["result"]["dimensions"]}
+    assert all(level == "evidenced" for level in levels.values()), levels
+
+
+def test_live_completion_uses_the_model_for_assessment_and_ranking(live_client, monkeypatch):
+    """In live mode the completion result — dimension feedback and ranked
+    career paths — comes from the model, validated server-side; the session
+    stores mock=false and the model path can be confirmed as a goal."""
+    from app.diagnostic_schemas import DiagnosticResultPayload
+    from app.routers import diagnostic as diagnostic_router
+
+    keys = ["interests", "strengths_evidence", "experience_evidence", "constraints_preferences", "technical_affinity"]
+    payload = DiagnosticResultPayload.model_validate({
+        "dimensions": [
+            {"key": key, "level": "evidenced", "evidence": ["\"A detailed scenario answer\""]}
+            for key in keys
+        ],
+        "career_paths": [
+            {"family": "Software Engineering",
+             "why": ["Recorded profile skill Python and detailed scenario answers about building software."],
+             "evidence_gaps": ["No recorded answer fully covers planning."]},
+            {"family": "Data & Analytics",
+             "why": ["Recorded profile skill SQL."],
+             "evidence_gaps": []},
+        ],
+    })
+    monkeypatch.setattr(diagnostic_router, "generate_diagnostic_questions", lambda **kwargs: _model_questions_payload())
+    monkeypatch.setattr(diagnostic_router, "generate_diagnostic_assessment", lambda **kwargs: payload)
+
+    sign_in(live_client, "ada@example.com", "Ada Lovelace")
+    live_client.post("/api/profile/submit", json=sample_draft())
+    session = start_session(live_client, "career_discovery")
+    answer_until_done(live_client, session["id"])
+    completed = complete_session(live_client, session["id"])
+    result = completed["result"]
+    assert completed["mock"] is False and result["mock"] is False
+    assert [path["family"] for path in result["career_paths"]] == ["Software Engineering", "Data & Analytics"]
+    assert result["career_paths"][0]["rank"] == 1
+    assert all(d["level"] == "evidenced" for d in result["dimensions"])
+    # the model-ranked path is confirmable through the existing contract
+    confirmed = live_client.post(
+        f"/api/diagnostic/sessions/{session['id']}/confirm-goal",
+        json={"path": "Software Engineering", "confirmed": True},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+
+
+def test_live_completion_rejects_a_model_family_outside_the_catalog(live_client, monkeypatch):
+    from app.diagnostic_schemas import DiagnosticResultPayload
+    from app.routers import diagnostic as diagnostic_router
+
+    keys = ["interests", "strengths_evidence", "experience_evidence", "constraints_preferences", "technical_affinity"]
+    payload = DiagnosticResultPayload.model_validate({
+        "dimensions": [{"key": key, "level": "not_evidenced", "evidence": []} for key in keys],
+        "career_paths": [{"family": "Astronautics", "why": ["Invented."], "evidence_gaps": []}],
+    })
+    monkeypatch.setattr(diagnostic_router, "generate_diagnostic_questions", lambda **kwargs: _model_questions_payload())
+    monkeypatch.setattr(diagnostic_router, "generate_diagnostic_assessment", lambda **kwargs: payload)
+
+    sign_in(live_client, "ada@example.com", "Ada Lovelace")
+    live_client.post("/api/profile/submit", json=sample_draft())
+    session = start_session(live_client, "career_discovery")
+    answer_until_done(live_client, session["id"])
+    response = live_client.post(f"/api/diagnostic/sessions/{session['id']}/complete", json={"integrity_affirmed": True})
+    assert response.status_code == 502
+    assert "not a known career family" in response.json()["detail"]
+    # the session stays in progress so the user can retry
+    assert live_client.get(f"/api/diagnostic/sessions/{session['id']}").json()["status"] == "in_progress"
+
+
+def _model_questions_payload():
+    from app.diagnostic_schemas import DiagnosticQuestionsPayload
+
+    keys = ["interests", "strengths_evidence", "experience_evidence", "constraints_preferences", "technical_affinity"]
+    return DiagnosticQuestionsPayload.model_validate({
+        "questions": [
+            {"prompt": f"Model question {index} about your background and goals, scenario {index}?",
+             "dimension": key, "answer_mode": "text"}
+            for index, key in enumerate(keys + ["interests"], start=1)
+        ]
+    })
+
+
+def test_model_evidence_over_the_cap_is_truncated_not_rejected():
+    """The live model may return five evidence lines where the schema allows
+    four; the extra line is dropped, never a failed completion."""
+    import json
+
+    from app.services.structured import parse_diagnostic_result
+
+    keys = ["interests", "strengths_evidence", "experience_evidence", "constraints_preferences", "technical_affinity"]
+    raw = json.dumps({
+        "dimensions": [
+            {"key": key, "level": "evidenced",
+             "evidence": ["\"A detailed scenario answer\"", "second quote", "third quote", "fourth quote", "fifth quote"]}
+            for key in keys
+        ],
+        "career_paths": [{"family": "Software Engineering", "why": ["Python"], "evidence_gaps": []}],
+    })
+    payload = parse_diagnostic_result(raw, "A detailed scenario answer that is comfortably longer than one hundred twenty characters.")
+    assert all(len(d.evidence) == 4 for d in payload.dimensions)
+    assert payload.career_paths[0].family == "Software Engineering"
+
+
+def test_live_start_writes_questions_with_the_model(live_client, monkeypatch):
+    """In live mode the session's questions are written by the model from the
+    reviewed profile and stored on the session; answers run over that set."""
+    from app.routers import diagnostic as diagnostic_router
+
+    monkeypatch.setattr(diagnostic_router, "generate_diagnostic_questions", lambda **kwargs: _model_questions_payload())
+    sign_in(live_client, "ada@example.com", "Ada Lovelace")
+    live_client.post("/api/profile/submit", json=sample_draft())
+    session = start_session(live_client, "career_discovery")
+    assert session["mock"] is False
+    assert session["next_question"]["prompt"].startswith("Model question 1")
+    assert session["next_question"]["question_id"] == "q_m_1"
+    assert len(session["questions"]) == 6
+    detail = answer_until_done(live_client, session["id"])
+    assert detail["answered_count"] == 6
+
+
+def test_live_start_rejects_questions_for_an_unknown_dimension(live_client, monkeypatch):
+    from app.diagnostic_schemas import DiagnosticQuestionsPayload
+    from app.routers import diagnostic as diagnostic_router
+
+    payload = DiagnosticQuestionsPayload.model_validate({
+        "questions": [
+            {"prompt": f"Question number {index} about something unlisted here?", "dimension": "astrology", "answer_mode": "text"}
+            for index in range(1, 7)
+        ]
+    })
+    monkeypatch.setattr(diagnostic_router, "generate_diagnostic_questions", lambda **kwargs: payload)
     sign_in(live_client, "ada@example.com", "Ada Lovelace")
     live_client.post("/api/profile/submit", json=sample_draft())
     response = live_client.post("/api/diagnostic/sessions", json={"mode": "career_discovery"})
     assert response.status_code == 502
-    assert "gated" in response.json()["detail"]
-    assert live_client.get("/api/diagnostic/sessions").status_code == 502
+    assert "unknown dimension" in response.json()["detail"]
+    assert live_client.get("/api/diagnostic/sessions").json() == []
+
+
+def test_live_start_maps_labels_and_fills_a_missing_dimension(live_client, monkeypatch):
+    """A dimension given as its label (Interests) maps onto the rubric key,
+    and a dimension the model skipped is filled from a repeated one instead
+    of refusing the session."""
+    from app.diagnostic_schemas import DiagnosticQuestionsPayload
+    from app.routers import diagnostic as diagnostic_router
+
+    payload = DiagnosticQuestionsPayload.model_validate({
+        "questions": [
+            {"prompt": "What work have you enjoyed most so far and why?", "dimension": "Interests", "answer_mode": "text"},
+            {"prompt": "What do people ask your help with most often?", "dimension": "strengths_evidence", "answer_mode": "text"},
+            {"prompt": "Describe a project you finished end to end yourself.", "dimension": "experience_evidence", "answer_mode": "text"},
+            {"prompt": "Which work constraints matter most to you?", "dimension": "constraints_preferences", "answer_mode": "text"},
+            {"prompt": "Explain a technical idea you are proud of.", "dimension": "technical_affinity", "answer_mode": "text"},
+            {"prompt": "Tell me more about the work you enjoyed most.", "dimension": "Interests", "answer_mode": "text"},
+        ]
+    })
+    # technical_affinity is present, so drop it to prove the fill: rebuild with
+    # the last two both on interests
+    payload = DiagnosticQuestionsPayload.model_validate({
+        "questions": [
+            *payload.questions[:4],
+            {"prompt": "Tell me more about the work you enjoyed most.", "dimension": "Interests", "answer_mode": "text"},
+            {"prompt": "And which of those tasks would you repeat?", "dimension": "Interests", "answer_mode": "text"},
+        ]
+    })
+    monkeypatch.setattr(diagnostic_router, "generate_diagnostic_questions", lambda **kwargs: payload)
+    sign_in(live_client, "ada@example.com", "Ada Lovelace")
+    live_client.post("/api/profile/submit", json=sample_draft())
+    session = start_session(live_client, "career_discovery")
+    dimensions = [q["dimension"] for q in session["questions"]]
+    assert "technical_affinity" in dimensions
+    assert set(dimensions) == {"interests", "strengths_evidence", "experience_evidence", "constraints_preferences", "technical_affinity"}

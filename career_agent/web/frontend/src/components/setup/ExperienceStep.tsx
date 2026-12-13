@@ -64,7 +64,7 @@ export default function ExperienceStep({ draft, onChange }: { draft: ProfileDraf
           <h2 className="text-base font-semibold text-ink">Experience & internships</h2>
         </div>
         {editing === null && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => startAdd("employment")}>
               <Plus size={15} aria-hidden />
               Add experience
@@ -81,8 +81,8 @@ export default function ExperienceStep({ draft, onChange }: { draft: ProfileDraf
       </p>
       <ul className="mt-3 flex flex-col gap-2">
         {draft.experience.map((entry, index) => (
-          <li key={index} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-paper px-3 py-2">
-            <div className="min-w-0">
+          <li key={index} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-paper px-3 py-2">
+            <div className="min-w-0 flex-1 basis-48">
               <p className="truncate text-sm font-medium text-ink">
                 {entry.role} · {entry.organization}
                 <span className="ml-2 text-xs font-normal uppercase tracking-wide text-slate-500">{entry.kind}</span>

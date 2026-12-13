@@ -115,8 +115,8 @@ export default function DetailsStep({ draft, onChange }: { draft: ProfileDraft; 
         )}
         <ul className="mt-3 flex flex-col gap-2">
           {draft.education.map((entry, index) => (
-            <li key={index} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-paper px-3 py-2">
-              <div className="min-w-0">
+            <li key={index} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-paper px-3 py-2">
+              <div className="min-w-0 flex-1 basis-48">
                 <p className="truncate text-sm font-medium text-ink">{entry.institution}</p>
                 <p className="truncate text-xs text-slate-500">
                   {[entry.degree, entry.branch, entry.start_year && `from ${entry.start_year}`, entry.end_year && `to ${entry.end_year}`, entry.grade].filter(Boolean).join(" · ") || "Details not filled"}

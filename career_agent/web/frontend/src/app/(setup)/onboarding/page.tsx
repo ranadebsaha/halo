@@ -62,6 +62,12 @@ export default function OnboardingPage() {
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
+  // Keep the setup shell's step label in sync: it lives outside this page and
+  // the route never changes when the step advances.
+  useEffect(() => {
+    if (state) window.dispatchEvent(new Event("rds:onboarding-changed"));
+  }, [state]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {

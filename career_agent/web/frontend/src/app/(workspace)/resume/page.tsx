@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ClipboardList, History, ShieldCheck } from "lucide-react";
 
@@ -22,6 +22,7 @@ import {
   completeDiagnosticSession,
   confirmDiagnosticGoal,
   deleteDiagnosticSession,
+  getHealth,
   getReviewedProfile,
   listDiagnosticAttempts,
   listDiagnosticSessions,
@@ -33,6 +34,8 @@ import {
 import type { DiagnosticAttempt, TargetRecord } from "@/lib/api";
 
 import type { ReviewedProfile } from "@/lib/profile";
+
+import { formatWhen } from "@/lib/activity";
 
 import {
   DIMENSION_LEVEL_LABELS,
@@ -72,28 +75,63 @@ export default function ResumeDiagnosticPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmingPath, setConfirmingPath] = useState<string | null>(null);
+  const [liveMode, setLiveMode] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    getHealth()
+      .then((health) => {
+        if (!cancelled) setLiveMode(!health.mock);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveMode(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  // A goal path chosen on the Target Workspace arrives as ?mode=...&autostart=1
+  // and must not be asked again here: the session starts directly.
+  const [entryMode, setEntryMode] = useState<DiagnosticMode | null>(null);
+  const [autoStart, setAutoStart] = useState(false);
+  const autoStartedRef = useRef(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get("mode");
+    if (requested === "career_discovery" || requested === "goal_diagnostic") {
+      setEntryMode(requested);
+      setMode(requested);
+      setAutoStart(params.get("autostart") === "1");
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      try {
-        const [profileData, targets, priorSessions, priorAttempts] = await Promise.all([
-          getReviewedProfile(),
-          listTargets(),
-          listDiagnosticSessions(),
-          listDiagnosticAttempts(),
-        ]);
-        if (cancelled) return;
-        setProfile(profileData);
-        setRoles(targets.filter((t: TargetRecord) => t.kind === "role").map((t: TargetRecord) => t.value));
-        setSessions(priorSessions);
-        setAttempts(priorAttempts);
-        setRole((current) => current || targets.filter((t: TargetRecord) => t.kind === "role")[0]?.value || "");
-      } catch (err) {
-        if (!cancelled) setLoadError(err instanceof Error ? err.message : "Could not load your diagnostic workspace.");
-      } finally {
-        if (!cancelled) setLoading(false);
+      // The profile read decides the gate below, so it must not be dragged
+      // down by a secondary read: sessions/attempts failing shows empty
+      // history, never a false "review your profile first".
+      const [profileResult, targetResult, sessionResult, attemptResult] = await Promise.allSettled([
+        getReviewedProfile(),
+        listTargets(),
+        listDiagnosticSessions(),
+        listDiagnosticAttempts(),
+      ]);
+      if (cancelled) return;
+      if (profileResult.status === "fulfilled") {
+        setProfile(profileResult.value);
+      } else {
+        setLoadError(
+          profileResult.reason instanceof Error ? profileResult.reason.message : "Could not load your diagnostic workspace."
+        );
       }
+      const targets = targetResult.status === "fulfilled" ? targetResult.value : [];
+      setRoles(targets.filter((t: TargetRecord) => t.kind === "role").map((t: TargetRecord) => t.value));
+      setSessions(sessionResult.status === "fulfilled" ? sessionResult.value : []);
+      setAttempts(attemptResult.status === "fulfilled" ? attemptResult.value : []);
+      setRole((current) => current || targets.filter((t: TargetRecord) => t.kind === "role")[0]?.value || "");
+      setLoading(false);
     }
     load();
     return () => {
@@ -105,16 +143,14 @@ export default function ResumeDiagnosticPage() {
     setSessions(await listDiagnosticSessions());
   }
 
-  async function onStart(event: React.FormEvent) {
-    event.preventDefault();
-    if (!mode) return;
+  async function startSession(chosenMode: DiagnosticMode, chosenRole?: string) {
     setError(null);
     setNotice(null);
     setBusy(true);
     try {
       const started = await startDiagnosticSession({
-        mode,
-        target_role: mode === "goal_diagnostic" ? role : undefined,
+        mode: chosenMode,
+        target_role: chosenMode === "goal_diagnostic" ? chosenRole : undefined,
       });
       setSession(started);
       setAnswer("");
@@ -128,6 +164,22 @@ export default function ResumeDiagnosticPage() {
       setBusy(false);
     }
   }
+
+  async function onStart(event: React.FormEvent) {
+    event.preventDefault();
+    if (!mode) return;
+    await startSession(mode, role);
+  }
+
+  // Arriving with a pre-chosen path (Target Workspace "Let AI decide") starts
+  // that diagnostic once the reviewed profile is known — no second question.
+  useEffect(() => {
+    if (!autoStart || !entryMode || loading || autoStartedRef.current) return;
+    if (!profile?.reviewed_at || session) return;
+    autoStartedRef.current = true;
+    void startSession(entryMode, role);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart, entryMode, loading, profile, session]);
 
   async function onSubmitAnswer(event: React.FormEvent) {
     event.preventDefault();
@@ -238,33 +290,44 @@ export default function ResumeDiagnosticPage() {
               <div className="flex items-center gap-2">
                 <ClipboardList size={18} aria-hidden className="text-teal-700" />
                 <h2 className="text-base font-semibold text-ink">Start a diagnostic</h2>
-                <StatusChip tone="warning">Deterministic local mock</StatusChip>
+                <StatusChip tone="neutral">{liveMode ? "Questions by your model" : "Deterministic local diagnostic"}</StatusChip>
               </div>
               <form onSubmit={onStart} className="mt-4 flex flex-col gap-4">
-                <fieldset className="flex flex-col gap-2">
-                  <legend className="mb-1 block text-sm font-medium text-ink">What do you need?</legend>
-                  {MODE_OPTIONS.map((option) => (
-                    <label
-                      key={option.value}
-                      className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm transition-colors duration-150 ${
-                        mode === option.value ? "border-teal-600 bg-teal-50" : "border-slate-200 bg-card hover:border-slate-300"
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="diagnostic-mode"
-                        value={option.value}
-                        checked={mode === option.value}
-                        onChange={() => setMode(option.value)}
-                        className="mt-1"
-                      />
-                      <span>
-                        <span className="block font-semibold text-ink">{option.title}</span>
-                        <span className="mt-0.5 block text-xs text-slate-500">{option.hint}</span>
-                      </span>
-                    </label>
-                  ))}
-                </fieldset>
+                {entryMode ? (
+                  // The path was already chosen before arriving here (Target
+                  // Workspace), so it is stated, never asked a second time.
+                  <p className="rounded-lg border border-teal-600/40 bg-teal-50 px-3 py-2 text-sm text-teal-900">
+                    {entryMode === "career_discovery"
+                      ? "You chose “Let AI decide for me”, so this is a career-discovery diagnostic: answer the questions and review the ranked paths before confirming one as your goal."
+                      : "You chose a goal-specific diagnostic for one of your saved target roles."}
+                    {busy ? " Starting…" : ""}
+                  </p>
+                ) : (
+                  <fieldset className="flex flex-col gap-2">
+                    <legend className="mb-1 block text-sm font-medium text-ink">What do you need?</legend>
+                    {MODE_OPTIONS.map((option) => (
+                      <label
+                        key={option.value}
+                        className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm transition-colors duration-150 ${
+                          mode === option.value ? "border-teal-600 bg-teal-50" : "border-slate-200 bg-card hover:border-slate-300"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="diagnostic-mode"
+                          value={option.value}
+                          checked={mode === option.value}
+                          onChange={() => setMode(option.value)}
+                          className="mt-1"
+                        />
+                        <span>
+                          <span className="block font-semibold text-ink">{option.title}</span>
+                          <span className="mt-0.5 block text-xs text-slate-500">{option.hint}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
                 {mode === "goal_diagnostic" && (
                   roles.length === 0 ? (
                     <p className="text-sm text-slate-500">
@@ -297,7 +360,7 @@ export default function ResumeDiagnosticPage() {
                 <h2 className="text-base font-semibold text-ink">
                   {session.mode === "career_discovery" ? "Career discovery" : `Goal diagnostic: ${session.target_role ?? ""}`}
                 </h2>
-                <StatusChip tone="warning">Local mock</StatusChip>
+                <StatusChip tone="neutral">{session.mock ? "Local deterministic" : "Questions by your model"}</StatusChip>
                 <span className="text-xs text-slate-500">
                   Answered {session.answered_count} of {session.questions.length} selected questions (5-10 total)
                 </span>
@@ -365,7 +428,7 @@ export default function ResumeDiagnosticPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <ShieldCheck size={18} aria-hidden className="text-teal-700" />
                 <h2 className="text-base font-semibold text-ink">Dimension feedback</h2>
-                <StatusChip tone="warning">Local mock · evidence only</StatusChip>
+                <StatusChip tone="neutral">{result.mock ? "Local deterministic · evidence only" : "By your model · evidence only"}</StatusChip>
               </div>
               <p className="mt-2 text-sm text-slate-500">{result.disclaimer}</p>
               <ul className="mt-3 flex flex-col gap-3" aria-label="Dimension feedback">
@@ -400,8 +463,10 @@ export default function ResumeDiagnosticPage() {
             <Card aria-label="Suggested career paths">
               <h2 className="text-base font-semibold text-ink">Ranked career paths (decision aid — not a verdict)</h2>
               <p className="mt-1 text-sm text-slate-500">
-                Ranked from your reviewed profile and recorded answers only. Nothing becomes your active goal until you
-                review and explicitly confirm it.
+                {result.mock
+                  ? "Ranked from your reviewed profile and recorded answers only."
+                  : "Ranked by your model from your reviewed profile and recorded answers."}{" "}
+                Nothing becomes your active goal until you review and explicitly confirm it.
               </p>
               <ol className="mt-3 flex flex-col gap-3">
                 {result.career_paths.map((path) => (
@@ -438,6 +503,35 @@ export default function ResumeDiagnosticPage() {
                 ))}
               </ol>
               {notice && <p role="status" className="mt-3 text-sm text-emerald-700">{notice}</p>}
+              {session.confirmed_goal && (
+                <div aria-label="Next steps after your goal" className="mt-4 rounded-lg border border-teal-600/40 bg-teal-50 px-4 py-3">
+                  <h3 className="text-sm font-semibold text-ink">Goal saved. Do this next</h3>
+                  <p className="mt-1 text-sm text-slate-600">
+                    See the roles matched to {session.confirmed_goal} with their evidence score, check a real
+                    job description, and build your preparation plan. You do not need to go back through the workspace.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Link
+                      href="/jobs"
+                      className="inline-flex min-h-11 items-center rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                    >
+                      See matched jobs
+                    </Link>
+                    <Link
+                      href="/actions"
+                      className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-card px-4 py-2.5 text-sm font-semibold text-ink transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                    >
+                      Build your preparation plan
+                    </Link>
+                    <Link
+                      href="/dashboard"
+                      className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-card px-4 py-2.5 text-sm font-semibold text-ink transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                    >
+                      Back to workspace
+                    </Link>
+                  </div>
+                </div>
+              )}
               {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
             </Card>
           )}
@@ -460,7 +554,7 @@ export default function ResumeDiagnosticPage() {
                 </span>
                 <StatusChip tone={item.status === "completed" ? "positive" : "neutral"}>{item.status === "completed" ? "completed" : "in progress"}</StatusChip>
                 {item.confirmed_goal && <StatusChip tone="positive">goal: {item.confirmed_goal}</StatusChip>}
-                <span className="text-xs text-slate-500">{item.started_at}</span>
+                <span className="text-xs text-slate-500">{formatWhen(item.started_at)}</span>
                 <span className="ml-auto">
                   <ConfirmButton label="Delete session" confirmLabel="Click again to delete" onConfirm={() => void onDeleteSession(item.id)} />
                 </span>
@@ -482,7 +576,7 @@ export default function ResumeDiagnosticPage() {
             {attempts.map((attempt) => (
               <li key={attempt.id} className="rounded-lg border border-slate-200 bg-paper px-3 py-2 text-sm">
                 <span className="font-semibold text-ink">{attempt.role}</span>
-                <span className="ml-2 text-xs text-slate-500">{attempt.created_at}</span>
+                <span className="ml-2 text-xs text-slate-500">{formatWhen(attempt.created_at)}</span>
                 <span className="ml-2 text-xs text-slate-500">{Object.keys(attempt.answers).length} answers saved</span>
               </li>
             ))}

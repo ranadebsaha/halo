@@ -43,6 +43,10 @@ describe("AccountMenu", () => {
     fireEvent.click(trigger);
     const menu = screen.getByRole("menu", { name: "Account" });
     expect(menu).toHaveTextContent("ada@example.com");
+    // the full email must be readable, never cut off with an ellipsis
+    const email = screen.getByText("ada@example.com");
+    expect(email).toHaveClass("break-all");
+    expect(email).not.toHaveClass("truncate");
 
     fireEvent.click(screen.getByRole("menuitem", { name: /sign out/i }));
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/"));

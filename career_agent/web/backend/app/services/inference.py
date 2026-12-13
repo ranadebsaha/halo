@@ -23,9 +23,10 @@ from ..schemas import (
     ResumeDiagnosePayload,
     Task,
 )
+from ..diagnostic_schemas import DiagnosticQuestionsPayload, DiagnosticResultPayload
 from ..resume_schemas import ResumeExtractionPayload
 from .agent import RESUME_EXTRACTION_SYSTEM, STRUCTURED_OUTPUT_NOTE, SYSTEM_PROMPT, TASK_INSTRUCTIONS
-from .structured import ModelOutputError, parse_resume_extraction, parse_typed, require_evidence_quoted, require_urls_grounded
+from .structured import ModelOutputError, parse_diagnostic_result, parse_resume_extraction, parse_typed, require_evidence_quoted, require_urls_grounded
 
 
 class ProviderConfigError(RuntimeError):
@@ -201,17 +202,148 @@ def generate_resume_extraction(resume_text: str) -> ResumeExtractionPayload:
                 "role": "user",
                 "content": (
                     "Extract the profile fields explicitly present in this resume text. Leave absent "
-                    "fields empty; never infer. Expected JSON shape: {\"full_name\": ..., \"location\": ..., "
-                    "\"experience_level\": \"fresher\\\"|\\\"experienced\\\"|null, \"links\": [{\"label\", \"url\"}], "
-                    "\"education\": [...], \"experience\": [...], \"skills\": [...], \"projects\": [...], "
-                    "\"certifications\": [...], \"achievements\": [...]} with an optional \"note\" on any "
-                    "ambiguous field.\n\nRESUME TEXT:\n" + resume_text
+                    "fields empty; never infer. Use EXACTLY these keys and no others:\n"
+                    '{"full_name": "string|null", "location": "string|null", '
+                    '"experience_level": "fresher|experienced|null", '
+                    '"links": [{"label": "string", "url": "https://..."}], '
+                    '"education": [{"institution": "string", "degree": "string|null", "branch": "string|null", '
+                    '"start_year": "YYYY|null", "end_year": "YYYY|null", "grade": "string|null"}], '
+                    '"experience": [{"kind": "employment|internship", "organization": "string", "role": "string", '
+                    '"location": "string|null", "start_date": "string|null", "end_date": "string|null", '
+                    '"is_current": false, "description": "string|null"}], '
+                    '"skills": ["string"], '
+                    '"projects": [{"title": "string", "description": "string|null", "technologies": "comma-separated string|null", "url": "https://...|null"}], '
+                    '"certifications": [{"title": "string", "issuer": "string|null", "issue_date": "string|null", "url": "https://...|null"}], '
+                    '"achievements": [{"title": "string", "description": "string|null", "date": "string|null", "url": "https://...|null"}]}\n'
+                    "Rules: education years are 4-digit years only (convert Aug 2023 to 2023); a CGPA/grade "
+                    "goes in grade; an internship has kind internship; project technologies are ONE "
+                    "comma-separated string, not a list; every url starts with https:// (add it when the "
+                    "resume shows a bare domain); do not add keys such as name, company, title (outside "
+                    "projects/certifications/achievements), cgpa, responsibilities, or a top-level note.\n\n"
+                    "RESUME TEXT:\n" + resume_text
                 ),
             },
         ],
         max_tokens=4096,
     )
     return parse_resume_extraction(raw)
+
+
+def _profile_context_lines(profile: dict) -> str:
+    skills = ", ".join(s.get("value", "") for s in (profile.get("skills") or []) if s.get("value"))
+    education = "; ".join(
+        f"{e.get('institution', '')} {e.get('degree') or ''}".strip() for e in (profile.get("education") or [])
+    )
+    experience = "; ".join(
+        f"{e.get('role', '')} at {e.get('organization', '')} ({e.get('kind', '')})" for e in (profile.get("experience") or [])
+    )
+    projects = "; ".join(
+        f"{p.get('title', '')} ({p.get('technologies') or ''})" for p in (profile.get("projects") or [])
+    )
+    return (
+        f"Name: {profile.get('full_name') or ''}\nExperience level: {profile.get('experience_level') or ''}\n"
+        f"Skills: {skills}\nEducation: {education}\nExperience: {experience}\nProjects: {projects}\n"
+        f"Target roles: {', '.join(profile.get('target_roles') or [])}\nGoal: {profile.get('goal') or ''}"
+    )
+
+
+def generate_diagnostic_questions(
+    *,
+    mode: str,
+    target_role: str | None,
+    profile: dict,
+    rubric_dimensions: list[dict],
+    correction: str | None = None,
+) -> DiagnosticQuestionsPayload:
+    """Live session start: the model writes this session's questions from the
+    reviewed profile. Each question must name one rubric dimension (keys are
+    validated server-side); the server assigns ids and order."""
+    dimension_lines = "\n".join(f"- key={d['key']} label={d['label']}" for d in rubric_dimensions)
+    raw = _chat_completion(
+        [
+            {"role": "system", "content": f"{SYSTEM_PROMPT}\n{STRUCTURED_OUTPUT_NOTE}"},
+            {
+                "role": "user",
+                "content": (
+                    f"Mode: {mode}. Target role: {target_role or 'none (career discovery)'}.\n"
+                    "Write exactly 6 scenario-based diagnostic questions for this candidate, based only "
+                    "on their reviewed profile below. Questions must be answerable from the candidate's "
+                    "own experience, ask one thing each, and never promise outcomes. Cover every "
+                    "dimension at least once; later questions may build on the profile's projects and "
+                    "experience.\n\n"
+                    f"DIMENSIONS (use these keys exactly):\n{dimension_lines}\n\n"
+                    + (f"IMPORTANT CORRECTION: {correction}\n\n" if correction else "")
+                    + 'Return exactly: {"questions": [{"prompt": "...", "dimension": "<key>", '
+                    '"answer_mode": "text|code"}]}\n\n'
+                    "PROFILE:\n" + _profile_context_lines(profile)
+                ),
+            },
+        ],
+        max_tokens=2048,
+    )
+    return parse_typed(raw, DiagnosticQuestionsPayload, _profile_context_lines(profile))
+
+
+def generate_diagnostic_assessment(
+    *,
+    mode: str,
+    target_role: str | None,
+    profile: dict,
+    questions: list[dict],
+    answers: dict[str, str],
+    rubric_dimensions: list[dict],
+    career_families: list[str],
+) -> DiagnosticResultPayload:
+    """Live diagnostic completion: the model assesses the recorded answers
+    against the reviewed profile and, for career_discovery, ranks the career
+    paths. Only the session's own questions/answers and the reviewed-profile
+    summary are sent. Server-side validation (rubric keys, quoted evidence,
+    known families) happens in services/diagnostic.build_model_result."""
+    prompt_by_id = {q["question_id"]: q["prompt"] for q in questions}
+    qa_lines = [
+        f"Q ({qid}): {prompt_by_id.get(qid, qid)}\nA: {answers[qid]}" for qid in answers
+    ]
+    dimension_lines = "\n".join(
+        f"- key={d['key']} label={d['label']} rule={d['rule']}" for d in rubric_dimensions
+    )
+    families = ", ".join(career_families)
+    context = (
+        "PROFILE:\n" + _profile_context_lines(profile) + "\n\n"
+        "QUESTIONS AND RECORDED ANSWERS:\n" + "\n\n".join(qa_lines)
+    )
+    raw = _chat_completion(
+        [
+            {"role": "system", "content": f"{SYSTEM_PROMPT}\n{STRUCTURED_OUTPUT_NOTE}"},
+            {
+                "role": "user",
+                "content": (
+                    f"Mode: {mode}. Target role: {target_role or 'none'}.\n"
+                    "Assess this candidate ONLY from the profile and recorded answers below. "
+                    "Never invent experience, skills, demand, or outcomes.\n\n"
+                    f"DIMENSIONS (return exactly these keys):\n{dimension_lines}\n\n"
+                    "For each dimension return its level (evidenced, partially_evidenced, or "
+                    "not_evidenced) and evidence lines that QUOTE the candidate's exact words "
+                    "from their answers (copy a short exact phrase in each evidence line). "
+                    "Judge by content, never by length: any recorded answer counts as evidence "
+                    "for its dimension — a full thought (five or more words) is evidenced, a "
+                    "one-or-two-word fragment is partially_evidenced, and only a dimension with "
+                    "no recorded answer at all is not_evidenced.\n\n"
+                    + (
+                        f"For career paths, rank at most 5 families chosen ONLY from this list: {families}. "
+                        "For each, why must cite the candidate's own skills or quoted answer evidence, "
+                        "and evidence_gaps must name what recorded evidence is missing. "
+                        if mode == "career_discovery"
+                        else "This is a goal diagnostic: return an empty career_paths list. "
+                    )
+                    + 'Return exactly: {"dimensions": [{"key": "...", "level": "...", "evidence": ["..."]}], '
+                    '"career_paths": [{"family": "...", "why": ["..."], "evidence_gaps": ["..."]}]}\n\n'
+                    + context
+                ),
+            },
+        ],
+        max_tokens=3072,
+    )
+    return parse_diagnostic_result(raw, context)
 
 
 def generate_roadmap_suggestions(goal: str, target_role: str, source_context: str) -> list[RoadmapSuggestion]:

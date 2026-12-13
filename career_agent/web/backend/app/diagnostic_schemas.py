@@ -102,3 +102,47 @@ class DiagnosticConfirmGoal(StrictModel):
         if not value.strip():
             raise ValueError("path must not be blank")
         return value.strip()
+
+
+# --- Live diagnostic questions (model output) ---
+
+
+class ModelDiagnosticQuestion(StrictModel):
+    prompt: str = Field(min_length=10, max_length=600)
+    dimension: str = Field(min_length=1, max_length=100)
+    answer_mode: Literal["text", "code"] = "text"
+
+
+class DiagnosticQuestionsPayload(StrictModel):
+    """Questions the model writes for one live session. Dimension keys are
+    validated against the session rubric server-side; ids and order are
+    assigned by the server, never by the model."""
+
+    questions: list[ModelDiagnosticQuestion] = Field(min_length=5, max_length=8)
+
+
+# --- Live diagnostic assessment (model output) ---
+
+
+class ModelDimensionFeedback(StrictModel):
+    """One dimension as assessed by the model from the recorded answers."""
+
+    key: str = Field(min_length=1, max_length=100)
+    level: Literal["evidenced", "partially_evidenced", "not_evidenced"]
+    evidence: list[str] = Field(default_factory=list, max_length=4)
+
+
+class ModelCareerPath(StrictModel):
+    family: str = Field(min_length=1, max_length=200)
+    why: list[str] = Field(min_length=1, max_length=6)
+    evidence_gaps: list[str] = Field(default_factory=list, max_length=6)
+
+
+class DiagnosticResultPayload(StrictModel):
+    """What the model may return when completing a diagnostic in live mode:
+    dimension feedback plus, for career_discovery, the ranked career paths.
+    Families are validated against the known catalog server-side, dimension
+    keys against the session's rubric, and evidence against the answers."""
+
+    dimensions: list[ModelDimensionFeedback] = Field(min_length=1, max_length=20)
+    career_paths: list[ModelCareerPath] = Field(default_factory=list, max_length=5)

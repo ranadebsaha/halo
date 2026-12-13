@@ -702,12 +702,13 @@ class Repository:
         question_set_version: int,
         rubric_version: int,
         market_context: dict | None,
+        questions: list[dict] | None = None,
     ) -> dict:
         with self.conn:
             cur = self.conn.execute(
                 """INSERT INTO diagnostic_sessions (user_id, mode, target_role, question_set_version, rubric_version,
-                                                   status, market_context_json, started_at)
-                   VALUES (?, ?, ?, ?, ?, 'in_progress', ?, ?)""",
+                                                   status, market_context_json, questions_json, started_at)
+                   VALUES (?, ?, ?, ?, ?, 'in_progress', ?, ?, ?)""",
                 (
                     user_id,
                     mode,
@@ -715,6 +716,7 @@ class Repository:
                     question_set_version,
                     rubric_version,
                     json.dumps(market_context) if market_context else None,
+                    json.dumps(questions) if questions else None,
                     _now(),
                 ),
             )

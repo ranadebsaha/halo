@@ -111,8 +111,24 @@ export const GOAL_SOURCE_LABELS: Record<CareerMapGoal["source"], string> = {
   target: "From your saved target roles",
 };
 
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Server timestamps are UTC ISO strings (2026-12-13T10:26:35.662769+00:00).
+// Render only the calendar day, read verbatim from the string so no timezone
+// shift can move it: "13 Dec 2026". A raw ISO string is long, wraps badly and
+// overflows narrow cards, so it must never reach the UI.
+export function formatRecordedDate(value: string | null): string {
+  if (!value) return "";
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
+  if (!match) return value.trim().slice(0, 10);
+  const month = MONTH_NAMES[Number(match[2]) - 1];
+  if (!month) return value.trim().slice(0, 10);
+  return `${Number(match[3])} ${month} ${match[1]}`;
+}
+
 export const STAGE_EVIDENCE: Record<string, (map: CareerMap) => string> = {
-  profile: (map) => (map.profile_reviewed ? `Reviewed ${map.reviewed_at ?? ""}`.trim() : "Not reviewed yet"),
+  profile: (map) =>
+    map.profile_reviewed ? `Reviewed ${formatRecordedDate(map.reviewed_at)}`.trim() : "Not reviewed yet",
   goal: (map) => (map.goal ? map.goal.value : "No goal on record"),
   diagnostic: (map) =>
     map.progress.diagnostics_completed > 0

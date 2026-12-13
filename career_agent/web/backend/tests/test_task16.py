@@ -180,6 +180,40 @@ def test_upload_and_extraction_require_session(client):
     assert delete_json(client, "/api/profile/career", {"confirmation": "DELETE MY CAREER PROFILE"}).status_code == 401
 
 
+def test_mock_extraction_parses_sections_without_a_model(client):
+    """Mock mode has no model, so the local parser must still fill the
+    sections a typical resume states explicitly — education, internship,
+    skills and projects — and infer experienced from a recorded role."""
+    lines = [
+        "Ranadeb Saha",
+        "Location: Kolkata, India",
+        "EDUCATION",
+        "Example University",
+        "B.Tech in Computer Science 2020 - 2024 CGPA 8.5",
+        "EXPERIENCE",
+        "Software Intern at Acme Labs Jun 2023 - Dec 2023",
+        "Built REST APIs and wrote tests",
+        "SKILLS",
+        "Python, React, SQL",
+        "PROJECTS",
+        "Career Atlas",
+        "Built a career workspace app",
+        "Tech: React, FastAPI",
+    ]
+    sign_in(client, "ranadeb@example.com", "Ranadeb Saha")
+    response = upload(client, "cv.pdf", make_pdf(lines))
+    assert response.status_code == 200, response.text
+    fields = response.json()["fields"]
+    assert fields["education"][0]["value"]["institution"] == "Example University"
+    assert fields["education"][0]["value"]["end_year"] == "2024"
+    assert fields["experience"][0]["value"]["kind"] == "internship"
+    assert fields["experience"][0]["value"]["organization"] == "Acme Labs"
+    assert fields["experience_level"]["value"] == "experienced"
+    assert [s["value"] for s in fields["skills"]] == ["Python", "React", "SQL"]
+    assert fields["projects"][0]["value"]["title"] == "Career Atlas"
+    assert fields["projects"][0]["value"]["technologies"] == "React, FastAPI"
+
+
 # --- happy paths ---
 
 

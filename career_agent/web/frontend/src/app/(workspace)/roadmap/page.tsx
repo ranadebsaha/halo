@@ -44,9 +44,12 @@ function isValidHttpsUrl(value: string): boolean {
   }
 }
 
+import { formatWhen } from "@/lib/activity";
+
 function formatTimestamp(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+  // Same short UTC rendering as the activity feed; a locale string is long
+  // enough to overflow the completed-actions list on narrow screens.
+  return formatWhen(iso);
 }
 
 function Provenance({ item }: { item: RoadmapItem }) {

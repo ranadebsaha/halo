@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import Link from "next/link";
 
-import { CalendarDays, ChevronLeft, ChevronRight, ExternalLink, ListChecks, Trash2 } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, ExternalLink, ListChecks, Plus, Trash2, X } from "lucide-react";
 
 import SectionShell from "@/components/SectionShell";
 
@@ -76,6 +76,25 @@ export default function CalendarPage() {
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [view, setView] = useState<CalendarView>("month");
   const [month, setMonth] = useState<string | undefined>(undefined);
+  const [addOpen, setAddOpen] = useState(false);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!addOpen) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setAddOpen(false);
+        addButtonRef.current?.focus();
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [addOpen]);
+
+  function closeAdd() {
+    setAddOpen(false);
+    addButtonRef.current?.focus();
+  }
 
   async function loadWorkspace(monthValue: string | undefined) {
     try {
@@ -182,155 +201,44 @@ export default function CalendarPage() {
   }
 
   return (
+    <>
     <SectionShell
       title="Calendar"
-      description="Build a strict JSON calendar payload for an application or event, download it as .ics, and save it to your workspace."
+      description="Your calendar, from the events you saved. Use Add event to build a payload, download it as .ics, and save it here."
     >
-      <div className="flex min-w-0 flex-col gap-6">
-        <Card>
-          <form onSubmit={onSubmit} className="flex flex-col gap-4">
-            <Field label="Title">
-              <input
-                aria-label="Title"
-                className={CONTROL_CLASSES}
-                value={event.title}
-                onChange={(e) => updateField("title", e.target.value)}
-              />
-            </Field>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Start">
-                <input
-                  aria-label="Start"
-                  type="datetime-local"
-                  className={CONTROL_CLASSES}
-                  value={event.start}
-                  onChange={(e) => updateField("start", e.target.value)}
-                />
-              </Field>
-              <Field label="End">
-                <input
-                  aria-label="End"
-                  type="datetime-local"
-                  className={CONTROL_CLASSES}
-                  value={event.end}
-                  onChange={(e) => updateField("end", e.target.value)}
-                />
-              </Field>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Location">
-                <input
-                  aria-label="Location"
-                  className={CONTROL_CLASSES}
-                  value={event.location}
-                  onChange={(e) => updateField("location", e.target.value)}
-                />
-              </Field>
-              <Field label="Reminder (minutes before)">
-                <input
-                  aria-label="Reminder (minutes before)"
-                  type="number"
-                  min={0}
-                  className={CONTROL_CLASSES}
-                  value={event.reminder_minutes}
-                  onChange={(e) => updateField("reminder_minutes", e.target.value)}
-                />
-              </Field>
-            </div>
-            <Field label="URL">
-              <input
-                aria-label="URL"
-                className={CONTROL_CLASSES}
-                value={event.url}
-                onChange={(e) => updateField("url", e.target.value)}
-              />
-            </Field>
-            <Field label="Notes">
-              <textarea
-                aria-label="Notes"
-                className={CONTROL_CLASSES}
-                rows={3}
-                value={event.notes}
-                onChange={(e) => updateField("notes", e.target.value)}
-              />
-            </Field>
-            <SourceContextPanel value={sourceContext} onChange={setSourceContext} />
-            <Button
-              type="submit"
-              disabled={busy || !event.title.trim() || !event.start || !event.end || !sourceContext.trim()}
-            >
-              {busy ? "Building…" : "Build calendar payload"}
-            </Button>
-            {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-          </form>
-        </Card>
-
-        <Card aria-label="Calendar payload" className="flex flex-col gap-4">
-          <h2 className="text-sm font-semibold text-ink">Calendar payload</h2>
-          {!result && <p className="text-sm text-slate-500">The JSON payload appears here.</p>}
-          {result && (
-            <>
-              <pre className="overflow-x-auto rounded-lg bg-slate-50 p-4 font-mono text-xs text-ink">
-                {JSON.stringify(result.event, null, 2)}
-              </pre>
-              <a
-                href={icsDownloadUrl(result.ics_url)}
-                download="rds-career-atlas-event.ics"
-                className="inline-flex min-h-11 items-center justify-center self-start rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
-              >
-                Download .ics
-              </a>
-              <div className="flex flex-col gap-3 border-t border-slate-200 pt-4">
-                <Field label="Link to a saved source (optional)" hint="Grounds the event in one of your user-supplied sources.">
-                  <select
-                    aria-label="Event source"
-                    className={CONTROL_CLASSES}
-                    value={eventSourceId}
-                    onChange={(e) => setEventSourceId(e.target.value === "" ? "" : Number(e.target.value))}
-                  >
-                    <option value="">No source</option>
-                    {sources.map((source) => (
-                      <option key={source.id} value={source.id}>
-                        {source.title} ({source.kind})
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <div className="flex items-center gap-3">
-                  <Button type="button" variant="secondary" onClick={() => void onSaveEvent()} disabled={saveBusy}>
-                    {saveBusy ? "Saving…" : "Save event to workspace"}
-                  </Button>
-                  {saved && <StatusChip tone="positive">Event saved</StatusChip>}
-                </div>
-                {saveError && <p role="alert" className="text-sm text-red-600">{saveError}</p>}
-              </div>
-            </>
-          )}
-        </Card>
-      </div>
-
       <Card aria-label="Calendar workspace" className="flex flex-col gap-4 lg:col-span-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <CalendarDays size={18} aria-hidden className="text-teal-700" />
             <h2 className="text-base font-semibold text-ink">Calendar workspace</h2>
           </div>
-          <div role="group" aria-label="Calendar view" className="flex flex-wrap items-center gap-2">
-            {CALENDAR_VIEWS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={view === option.value}
-                onClick={() => setView(option.value)}
-                className={`min-h-11 rounded-lg border px-3 text-sm font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
-                  view === option.value
-                    ? "border-teal-600 bg-teal-600 text-white"
-                    : "border-slate-300 bg-card text-ink hover:bg-slate-50"
-                }`}
-              >
-                {option.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label="Calendar view" className="flex flex-wrap items-center gap-2">
+              {CALENDAR_VIEWS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={view === option.value}
+                  onClick={() => setView(option.value)}
+                  className={`min-h-11 rounded-lg border px-3 text-sm font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
+                    view === option.value
+                      ? "border-teal-600 bg-teal-600 text-white"
+                      : "border-slate-300 bg-card text-ink hover:bg-slate-50"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <button
+              ref={addButtonRef}
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2"
+            >
+              <Plus size={16} aria-hidden />
+              Add event
+            </button>
           </div>
         </div>
 
@@ -382,7 +290,7 @@ export default function CalendarPage() {
               <div className="overflow-x-auto">
                 <table
                   aria-label={`${workspace.month.label} calendar`}
-                  className="w-full table-fixed border-collapse text-left"
+                  className="w-full min-w-[560px] table-fixed border-collapse text-left"
                 >
                   <thead>
                     <tr>
@@ -594,7 +502,7 @@ export default function CalendarPage() {
         )}
         {events.length === 0 ? (
           <p className="mt-2 text-sm text-slate-500">
-            No events saved yet. Build a payload above and save it to keep it here.
+            No events saved yet. Use Add event to build a payload and save it to keep it here.
           </p>
         ) : (
           <ul className="mt-3 flex flex-col gap-2" aria-label="Saved events list">
@@ -603,10 +511,10 @@ export default function CalendarPage() {
                 key={savedEvent.id}
                 className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-paper px-3 py-2"
               >
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium text-ink">{savedEvent.title}</span>
-                  <span className="mt-0.5 block text-xs text-slate-500">
-                    {savedEvent.start} → {savedEvent.end}
+                <span className="min-w-0 flex-1 basis-48">
+                  <span className="block truncate text-sm font-medium text-ink" title={savedEvent.title}>{savedEvent.title}</span>
+                  <span className="mt-0.5 block break-words text-xs text-slate-500">
+                    {dayFromTimestamp(savedEvent.start)}{timeFromTimestamp(savedEvent.start) ? ` ${timeFromTimestamp(savedEvent.start)}` : ""} → {dayFromTimestamp(savedEvent.end)}{timeFromTimestamp(savedEvent.end) ? ` ${timeFromTimestamp(savedEvent.end)}` : ""}
                     {savedEvent.location ? ` · ${savedEvent.location}` : ""}
                   </span>
                   {savedEvent.source_id && (
@@ -672,5 +580,104 @@ export default function CalendarPage() {
         )}
       </Card>
     </SectionShell>
+
+    {addOpen && (
+      <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
+        <div aria-hidden onClick={closeAdd} className="absolute inset-0 bg-ink/40" />
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add event"
+          className="relative flex max-h-[92vh] w-full max-w-2xl flex-col gap-4 overflow-y-auto rounded-t-2xl bg-card p-4 shadow-card sm:rounded-2xl sm:p-6"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-ink">Add event</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Build a strict JSON payload, download it as .ics, and save it to your calendar.
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={closeAdd}
+              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-ink transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+            >
+              <X size={18} aria-hidden />
+            </button>
+          </div>
+
+          <form onSubmit={onSubmit} className="flex flex-col gap-4">
+            <Field label="Title">
+              <input aria-label="Title" className={CONTROL_CLASSES} value={event.title} onChange={(e) => updateField("title", e.target.value)} />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Start">
+                <input aria-label="Start" type="datetime-local" className={CONTROL_CLASSES} value={event.start} onChange={(e) => updateField("start", e.target.value)} />
+              </Field>
+              <Field label="End">
+                <input aria-label="End" type="datetime-local" className={CONTROL_CLASSES} value={event.end} onChange={(e) => updateField("end", e.target.value)} />
+              </Field>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Location">
+                <input aria-label="Location" className={CONTROL_CLASSES} value={event.location} onChange={(e) => updateField("location", e.target.value)} />
+              </Field>
+              <Field label="Reminder (minutes before)">
+                <input aria-label="Reminder (minutes before)" type="number" min={0} className={CONTROL_CLASSES} value={event.reminder_minutes} onChange={(e) => updateField("reminder_minutes", e.target.value)} />
+              </Field>
+            </div>
+            <Field label="URL">
+              <input aria-label="URL" className={CONTROL_CLASSES} value={event.url} onChange={(e) => updateField("url", e.target.value)} />
+            </Field>
+            <Field label="Notes">
+              <textarea aria-label="Notes" className={CONTROL_CLASSES} rows={3} value={event.notes} onChange={(e) => updateField("notes", e.target.value)} />
+            </Field>
+            <SourceContextPanel value={sourceContext} onChange={setSourceContext} />
+            <Button type="submit" disabled={busy || !event.title.trim() || !event.start || !event.end || !sourceContext.trim()}>
+              {busy ? "Building…" : "Build calendar payload"}
+            </Button>
+            {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+          </form>
+
+          <div aria-label="Calendar payload" className="flex flex-col gap-4 border-t border-slate-200 pt-4">
+            <h3 className="text-sm font-semibold text-ink">Calendar payload</h3>
+            {!result && <p className="text-sm text-slate-500">The JSON payload appears here after you build it.</p>}
+            {result && (
+              <>
+                <pre className="overflow-x-auto rounded-lg bg-slate-50 p-4 font-mono text-xs text-ink">{JSON.stringify(result.event, null, 2)}</pre>
+                <a
+                  href={icsDownloadUrl(result.ics_url)}
+                  download="rds-career-atlas-event.ics"
+                  className="inline-flex min-h-11 items-center justify-center self-start rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                >
+                  Download .ics
+                </a>
+                <div className="flex flex-col gap-3 border-t border-slate-200 pt-4">
+                  <Field label="Link to a saved source (optional)" hint="Grounds the event in one of your user-supplied sources.">
+                    <select aria-label="Event source" className={CONTROL_CLASSES} value={eventSourceId} onChange={(e) => setEventSourceId(e.target.value === "" ? "" : Number(e.target.value))}>
+                      <option value="">No source</option>
+                      {sources.map((source) => (
+                        <option key={source.id} value={source.id}>
+                          {source.title} ({source.kind})
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Button type="button" variant="secondary" onClick={() => void onSaveEvent()} disabled={saveBusy}>
+                      {saveBusy ? "Saving…" : "Save event to workspace"}
+                    </Button>
+                    {saved && <StatusChip tone="positive">Event saved</StatusChip>}
+                  </div>
+                  {saveError && <p role="alert" className="text-sm text-red-600">{saveError}</p>}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 }

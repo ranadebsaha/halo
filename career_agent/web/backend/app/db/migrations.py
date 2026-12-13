@@ -446,6 +446,28 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         );
         """,
     ),
+    (
+        14,
+        "Live diagnostic questions: model-generated questions for a session are "
+        "stored on the session row (bank sessions keep questions_json NULL).",
+        """
+        ALTER TABLE diagnostic_sessions ADD COLUMN questions_json TEXT;
+        """,
+    ),
+    (
+        15,
+        "Diagnostic evidence rule: a recorded answer counts at any length "
+        "(a full thought is evidenced, a fragment partially), replacing the "
+        "120-character threshold in the seeded rubric text.",
+        """
+        UPDATE diagnostic_rubrics
+        SET dimensions_json = replace(
+            dimensions_json,
+            'evidenced = at least one recorded answer for this dimension with at least 120 characters; partially_evidenced = answered but shorter; not_evidenced = no recorded answer for this dimension.',
+            'evidenced = a recorded answer for this dimension that states a full thought (five or more words), whatever its character length; partially_evidenced = answered only in a fragment; not_evidenced = no recorded answer for this dimension.'
+        );
+        """,
+    ),
 ]
 
 

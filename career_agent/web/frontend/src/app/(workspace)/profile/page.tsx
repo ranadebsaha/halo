@@ -13,6 +13,7 @@ import Field from "@/components/ui/Field";
 import StatusChip from "@/components/ui/StatusChip";
 import ConfirmButton from "@/components/setup/ConfirmButton";
 import { deleteAccount, deleteCareerProfile, getAuthMe, getReviewedProfile } from "@/lib/api";
+import { formatRecordedDate } from "@/lib/careerMap";
 import type { ReviewedProfile } from "@/lib/profile";
 
 // Task 15/16: the Profile page shows the reviewed profile with an Edit profile
@@ -140,14 +141,14 @@ export default function ProfilePage() {
             {rows.map(([label, value]) => (
               <div key={label}>
                 <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
-                <dd className="mt-0.5 text-sm font-medium text-ink">{value}</dd>
+                <dd className="mt-0.5 break-words text-sm font-medium text-ink">{value}</dd>
               </div>
             ))}
           </dl>
           {profile.reviewed_at && (
-            <p className="mt-4 flex items-center gap-2 text-xs text-slate-500">
+            <p className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <StatusChip tone="positive">Reviewed by you</StatusChip>
-              on {new Date(profile.reviewed_at).toLocaleString()}
+              on {formatRecordedDate(profile.reviewed_at)}
             </p>
           )}
           {profile.resume && (

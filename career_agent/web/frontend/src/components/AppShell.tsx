@@ -169,10 +169,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           >
             {mobileOpen ? <X size={20} aria-hidden /> : <Menu size={20} aria-hidden />}
           </button>
-          <Link href="/" className="text-lg font-bold tracking-tight text-ink">
+          <Link href="/" className="min-w-0 truncate text-lg font-bold tracking-tight text-ink">
             RDS Career Atlas
           </Link>
-          <div className="ml-auto flex items-center gap-2 md:hidden">
+          <div className="ml-auto flex min-w-0 items-center gap-2 md:hidden">
             <MockBadge />
             <AccountMenu />
           </div>

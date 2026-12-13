@@ -12,6 +12,7 @@ import StatusChip from "@/components/ui/StatusChip";
 
 import { getCareerMap } from "@/lib/api";
 
+import { formatWhen } from "@/lib/activity";
 import { GOAL_SOURCE_LABELS, STAGE_EVIDENCE, type CareerMap } from "@/lib/careerMap";
 
 type ViewMode = "map" | "outline";
@@ -109,6 +110,29 @@ export default function DashboardPage() {
         </Card>
       )}
 
+      {/* The one next action is the page's main priority: it sits above the
+          map, full width, before any supporting detail. */}
+      <Card aria-label="Next action" className="mt-6 border-teal-600 bg-teal-50/60 ring-1 ring-teal-600">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full bg-teal-600 text-white">
+              <Route size={20} aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-wide text-teal-800">Do this next</p>
+              <h2 className="mt-1 break-words text-xl font-semibold text-ink">{map.next_action.label}</h2>
+              <p className="mt-1 text-sm text-slate-600">{map.next_action.reason}</p>
+            </div>
+          </div>
+          <Link
+            href={map.next_action.href}
+            className="inline-flex min-h-12 shrink-0 items-center gap-2 rounded-lg bg-teal-600 px-5 py-3 text-base font-semibold text-white transition-colors duration-150 hover:bg-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2"
+          >
+            Open <ArrowRight size={18} aria-hidden />
+          </Link>
+        </div>
+      </Card>
+
       <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="flex min-w-0 flex-col gap-6">
           <section aria-label="Career map stages">
@@ -120,8 +144,8 @@ export default function DashboardPage() {
                       className={`h-full ${stage.current ? "border-teal-600 ring-1 ring-teal-600" : ""}`}
                       aria-label={`Stage ${index + 1}: ${stage.label}${stage.current ? " (current)" : ""}`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <h2 className="text-sm font-semibold text-ink">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="min-w-0 text-sm font-semibold text-ink">
                           {index + 1}. {stage.label}
                         </h2>
                         <StatusChip tone={stage.done ? "positive" : stage.current ? "warning" : "neutral"}>
@@ -129,7 +153,7 @@ export default function DashboardPage() {
                         </StatusChip>
                       </div>
                       <p className="mt-1 text-xs text-slate-500">{stage.description}</p>
-                      <p className="mt-2 text-xs text-slate-600">{STAGE_EVIDENCE[stage.key](map)}</p>
+                      <p className="mt-2 break-words text-xs text-slate-600">{STAGE_EVIDENCE[stage.key](map)}</p>
                     </Card>
                   </li>
                 ))}
@@ -145,7 +169,7 @@ export default function DashboardPage() {
                       <StatusChip tone={stage.done ? "positive" : stage.current ? "warning" : "neutral"}>
                         {stage.done ? "On record" : stage.current ? "Current" : "Not yet"}
                       </StatusChip>
-                      <span className="text-xs text-slate-500">{stage.description} — {STAGE_EVIDENCE[stage.key](map)}</span>
+                      <span className="break-words text-xs text-slate-500">{stage.description} — {STAGE_EVIDENCE[stage.key](map)}</span>
                     </li>
                   ))}
                 </ol>
@@ -153,7 +177,7 @@ export default function DashboardPage() {
             )}
           </section>
 
-          <section className="grid gap-6 sm:grid-cols-2">
+          <section className="grid gap-6">
             <Card aria-label="Confirmed goal">
               <div className="flex items-center gap-2">
                 <Target size={18} aria-hidden className="text-teal-700" />
@@ -161,7 +185,7 @@ export default function DashboardPage() {
               </div>
               {map.goal ? (
                 <>
-                  <p className="mt-2 text-sm font-medium text-ink">{map.goal.value}</p>
+                  <p className="mt-2 break-words text-sm font-medium text-ink">{map.goal.value}</p>
                   <p className="mt-1 text-xs text-slate-500">{GOAL_SOURCE_LABELS[map.goal.source]}</p>
                 </>
               ) : (
@@ -172,21 +196,6 @@ export default function DashboardPage() {
                   </Link>
                 </div>
               )}
-            </Card>
-
-            <Card aria-label="Next action">
-              <div className="flex items-center gap-2">
-                <Route size={18} aria-hidden className="text-teal-700" />
-                <h2 className="text-base font-semibold text-ink">Next action</h2>
-              </div>
-              <p className="mt-2 text-sm text-slate-600">{map.next_action.label}</p>
-              <p className="mt-1 text-xs text-slate-500">{map.next_action.reason}</p>
-              <Link
-                href={map.next_action.href}
-                className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
-              >
-                Open <ArrowRight size={16} aria-hidden />
-              </Link>
             </Card>
           </section>
 
@@ -335,7 +344,7 @@ export default function DashboardPage() {
                       <CalendarDays size={14} aria-hidden className="text-slate-500" />
                       <span className="font-semibold text-ink">{event.title}</span>
                     </div>
-                    <p className="mt-0.5 text-xs text-slate-500">{event.start}</p>
+                    <p className="mt-0.5 text-xs text-slate-500">{formatWhen(event.start)}</p>
                   </li>
                 ))}
               </ul>

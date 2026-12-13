@@ -79,7 +79,7 @@ export default function AccountMenu({ onDark = false, upward = false }: { onDark
     : "text-ink hover:bg-slate-100 focus-visible:ring-teal-600";
 
   return (
-    <div className={upward ? "relative w-full" : "relative"} ref={rootRef}>
+    <div className={upward ? "relative min-w-0 w-full" : "relative min-w-0"} ref={rootRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -106,15 +106,15 @@ export default function AccountMenu({ onDark = false, upward = false }: { onDark
         <div
           role="menu"
           aria-label="Account"
-          className={`absolute z-30 rounded-xl border border-slate-200 bg-card p-1.5 shadow-card ${
+          className={`absolute z-30 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-card p-1.5 shadow-card ${
             upward
               ? "bottom-full left-0 right-0 mb-2" // compact, inset, fully contained within the rail
-              : "top-full right-0 mt-2 w-56"
+              : "top-full right-0 mt-2 w-72"
           }`}
         >
           <div className="px-2.5 py-1.5">
-            <p className="truncate text-sm font-semibold text-ink">{profile.name}</p>
-            <p className="truncate text-xs text-slate-500">{profile.email}</p>
+            <p className="break-words text-sm font-semibold text-ink">{profile.name}</p>
+            <p className="break-all text-xs leading-relaxed text-slate-500">{profile.email}</p>
           </div>
           <button
             type="button"

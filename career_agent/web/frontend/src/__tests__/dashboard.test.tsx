@@ -149,6 +149,9 @@ describe("Career Map workspace (Task 18)", () => {
     // five stages render as a map with the current one marked
     const stagesRegion = await screen.findByRole("list", { name: "Career map stages" });
     expect(stagesRegion).toHaveTextContent("1. Profile");
+    // the reviewed timestamp renders as a short date, never the raw ISO string
+    expect(stagesRegion).toHaveTextContent("Reviewed 8 Dec 2026");
+    expect(stagesRegion).not.toHaveTextContent("2026-12-08T10:00:00Z");
     expect(stagesRegion).toHaveTextContent("5. Activity");
     expect(screen.getByLabelText("Stage 5: Activity (current)")).toBeInTheDocument();
     expect(screen.getAllByText("Current").length).toBeGreaterThanOrEqual(1);
@@ -158,10 +161,15 @@ describe("Career Map workspace (Task 18)", () => {
     expect(screen.getAllByText("Software Engineering").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Confirmed by you in a career-discovery diagnostic/i)).toBeInTheDocument();
 
-    // one deterministic next action with its reason
+    // one deterministic next action with its reason — and it is the page's
+    // main priority: the hero sits before the stage map in the document
+    expect(screen.getByText("Do this next")).toBeInTheDocument();
     expect(screen.getByText("Complete roadmap action: Finish DSA set")).toBeInTheDocument();
     expect(screen.getByText(/first incomplete roadmap action/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/roadmap");
+    const hero = screen.getByLabelText("Next action");
+    const stages = screen.getByRole("list", { name: "Career map stages" });
+    expect(hero.compareDocumentPosition(stages) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     // gap attributed to its diagnostic session
     expect(screen.getByText("Planning")).toBeInTheDocument();

@@ -228,7 +228,7 @@ describe("Roadmap page", () => {
     await userEvent.click(screen.getByRole("button", { name: 'Mark "Finish problem set 1" as completed' }));
     expect(await screen.findByText("1 of 1 actions completed")).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Completed actions" })).toBeInTheDocument();
-    expect(screen.getByText(/completed 12/i)).toBeInTheDocument();
+    expect(screen.getByText(/completed 2026-12-06 12:00 utc/i)).toBeInTheDocument();
     const patchCalls = fetchMock.mock.calls.filter(
       ([u, init]) => String(u).includes("/api/records/roadmap/1") && (init as RequestInit)?.method === "PATCH"
     );
