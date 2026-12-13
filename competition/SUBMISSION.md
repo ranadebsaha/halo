@@ -9,7 +9,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: google/gemma-4-26B-A4B
 - Category (optimization tracks): none, this is a post-training track
 - Reference row (optimization tracks): none
-- Best-use tracks: baseten, nebius, openrouter, white-circle
+- Best-use tracks: baseten, nebius, openrouter, white-circle, firecrawl
 - Team lead: @ranadebsaha
 - Branch of the public fork that holds the final code: work
 
